@@ -53,25 +53,23 @@ ccusage cline daily
 ccusage kilo daily
 ccusage kimi daily
 ccusage qwen daily
+ccusage dsh daily
 ```
 
 ## Your First Report
 
-When you run ccusage for the first time, you'll see a table showing detected coding CLI usage by date:
+When you run ccusage for the first time, you'll see a title box naming the detected sources, then a table of usage by date. Each date has an `All` row followed by one row per source. This excerpt of the table, taken from the test fixtures, keeps one date and the Total row:
 
 ```text
-╭──────────────────────────────────────────╮
-│                                          │
-│  Coding (Agent) CLI Usage Report - Daily │
-│                                          │
-╰──────────────────────────────────────────╯
-
-┌────────────┬────────┬────────────────┬────────┬────────┬────────────┐
-│ Date       │ Agent  │ Models         │ Input  │ Output │ Cost (USD) │
-├────────────┼────────┼────────────────┼────────┼────────┼────────────┤
-│ 2026-05-16 │ Claude │ • sonnet-4-5   │  1,234 │ 15,678 │     $12.34 │
-│ 2026-05-16 │ Codex  │ • gpt-5.5      │    890 │ 12,345 │     $18.92 │
-└────────────┴────────┴────────────────┴────────┴────────┴────────────┘
+┌────────────┬──────────────────────┬───────────────────────────┬────────────┬───────────┬───────────────┬─────────────┬───────────────┬─────────────┐
+│ Date       │ Agent                │ Models                    │      Input │    Output │  Cache Create │  Cache Read │  Total Tokens │  Cost (USD) │
+├────────────┼──────────────────────┼───────────────────────────┼────────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┤
+│ 2026-04-21 │ All                  │                           │      1,000 │       500 │             0 │       2,000 │         3,500 │       $0.00 │
+├────────────┼──────────────────────┼───────────────────────────┼────────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┤
+│            │ - Kimi               │ - kimi-for-coding         │      1,000 │       500 │             0 │       2,000 │         3,500 │       $0.00 │
+├────────────┼──────────────────────┼───────────────────────────┼────────────┼───────────┼───────────────┼─────────────┼───────────────┼─────────────┤
+│ Total      │                      │                           │  1,347,424 │    58,720 │        17,765 │   1,309,967 │     2,737,293 │      $28.15 │
+└────────────┴──────────────────────┴───────────────────────────┴────────────┴───────────┴───────────────┴─────────────┴───────────────┴─────────────┘
 ```
 
 ## Understanding the Output
@@ -87,10 +85,11 @@ When you run ccusage for the first time, you'll see a table showing detected cod
 
 ### Cache Tokens
 
-If you have a wide terminal, you'll also see cache token columns:
+The cache columns and Total Tokens are dropped in the compact layout that narrow terminals and `--compact` use:
 
 - **Cache Create**: Tokens used to create cache entries
 - **Cache Read**: Tokens read from cache (typically cheaper)
+- **Total Tokens**: Input, output, cache tokens, and any extra tokens reported separately by the source, such as reasoning tokens
 
 ## Next Steps
 
@@ -103,6 +102,7 @@ Now that you have your first unified view, explore these features:
 5. **[Configuration](/guide/configuration)** - Customize ccusage behavior
 6. **[Claude Code](/guide/claude/)** - Claude Code-specific setup and features
 7. **[Cline](/guide/cline/)** - Cline extension and CLI data locations
+8. **[DeepSeek Harness](/guide/dsh/)** - DeepSeek Harness session log locations
 
 ## Common Use Cases
 
@@ -183,8 +183,8 @@ If ccusage shows no data, check:
    - GitHub Copilot CLI: `${COPILOT_HOME:-~/.copilot}/session-state/*/events.jsonl`, `${COPILOT_HOME:-~/.copilot}/otel/**/*.jsonl`, or the single file specified by `COPILOT_OTEL_FILE_EXPORTER_PATH`
    - Antigravity: `${ANTIGRAVITY_DATA_DIR:-~/.gemini/antigravity*}` or `~/.config/antigravity`
    - Grok Build CLI: `${GROK_HOME:-~/.grok}`
-   - DeepSeek Harness: `${DSH_HOME:-~/.dsh}/sessions/`
    - ZCode: `${ZCODE_HOME:-~/.zcode}/cli/db/db.sqlite`
+   - DeepSeek Harness: `${DSH_HOME:-~/.dsh}/sessions/`
 
 ### Custom Data Directory
 
@@ -213,7 +213,7 @@ export DSH_HOME="/path/to/dsh-home"
 export ZCODE_HOME="/path/to/zcode-home"
 ```
 
-Directory variables can contain comma-separated directories, except `COPILOT_HOME` and `GROK_HOME`, which take a single root. `COPILOT_OTEL_FILE_EXPORTER_PATH` points to one JSONL file, and `ZCODE_HOME` supports multiple roots and deduplicates them:
+Directory variables can contain comma-separated directories, except `COPILOT_HOME` and `GROK_HOME`, which take a single root. `COPILOT_OTEL_FILE_EXPORTER_PATH` points to one JSONL file, and `ZCODE_HOME` and `DSH_HOME` support multiple roots and deduplicate them:
 
 ```bash
 export CODEX_HOME="/path/to/codex,/archive/codex,/path/to/codex-exec-jsonl"
@@ -231,6 +231,7 @@ export KIMI_DATA_DIR="/path/to/kimi,/archive/kimi"
 export QWEN_DATA_DIR="/path/to/qwen,/archive/qwen"
 export ANTIGRAVITY_DATA_DIR="/path/to/antigravity,/archive/antigravity"
 export ZCODE_HOME="/path/to/zcode,/archive/zcode"
+export DSH_HOME="/path/to/dsh,/archive/dsh"
 ```
 
 ## Getting Help

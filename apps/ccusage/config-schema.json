@@ -75,7 +75,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -106,7 +110,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -115,6 +122,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -245,7 +256,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -276,7 +291,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -285,6 +303,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -415,7 +437,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -446,7 +472,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -455,6 +484,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -585,7 +618,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -616,7 +653,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -625,6 +665,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -686,6 +730,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -758,7 +817,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -789,7 +852,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -798,6 +864,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -859,6 +929,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -939,7 +1023,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -970,7 +1058,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -979,6 +1070,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -1109,7 +1204,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -1140,7 +1239,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -1149,6 +1251,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -1279,7 +1385,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -1310,7 +1420,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -1319,6 +1432,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -1449,7 +1566,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -1480,7 +1601,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -1489,6 +1613,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -1550,6 +1678,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -1622,7 +1765,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -1653,7 +1800,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -1662,6 +1812,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -1723,6 +1877,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -1800,7 +1968,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -1826,7 +1998,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -1835,6 +2010,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -1886,6 +2065,11 @@
 											"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 											"type": "object"
 										},
+										"project": {
+											"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"type": "string"
+										},
 										"recent": {
 											"description": "Show recent session blocks.",
 											"markdownDescription": "Show recent session blocks.",
@@ -1914,9 +2098,19 @@
 											"type": "string"
 										},
 										"tokenLimit": {
+											"anyOf": [
+												{
+													"pattern": "^(max|\\+?0*[1-9][0-9]*)$",
+													"type": "string"
+												},
+												{
+													"format": "uint64",
+													"minimum": 1.0,
+													"type": "integer"
+												}
+											],
 											"description": "Token limit for session block calculations.",
-											"markdownDescription": "Token limit for session block calculations.",
-											"type": "string"
+											"markdownDescription": "Token limit for session block calculations."
 										},
 										"until": {
 											"description": "Filter until date (inclusive).",
@@ -1978,7 +2172,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -2004,7 +2202,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -2013,6 +2214,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -2065,8 +2270,8 @@
 											"type": "object"
 										},
 										"project": {
-											"description": "Filter to a project name or path.",
-											"markdownDescription": "Filter to a project name or path.",
+											"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
 											"type": "string"
 										},
 										"projectAliases": {
@@ -2152,7 +2357,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -2183,7 +2392,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -2192,6 +2404,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -2242,6 +2458,11 @@
 											"description": "Runtime pricing overrides keyed by raw model name.",
 											"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 											"type": "object"
+										},
+										"project": {
+											"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"type": "string"
 										},
 										"since": {
 											"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -2322,7 +2543,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -2353,7 +2578,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -2362,6 +2590,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -2412,6 +2644,11 @@
 											"description": "Runtime pricing overrides keyed by raw model name.",
 											"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 											"type": "object"
+										},
+										"project": {
+											"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"type": "string"
 										},
 										"since": {
 											"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -2465,7 +2702,12 @@
 										"costSource": {
 											"default": "auto",
 											"description": "Source for statusline cost calculation.",
-											"enum": ["auto", "ccusage", "cc", "both"],
+											"enum": [
+												"auto",
+												"ccusage",
+												"cc",
+												"both"
+											],
 											"markdownDescription": "Source for statusline cost calculation.",
 											"type": "string"
 										},
@@ -2506,6 +2748,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -2573,7 +2819,12 @@
 										"visualBurnRate": {
 											"default": "off",
 											"description": "Visual burn-rate display mode.",
-											"enum": ["off", "emoji", "text", "emoji-text"],
+											"enum": [
+												"off",
+												"emoji",
+												"text",
+												"emoji-text"
+											],
 											"markdownDescription": "Visual burn-rate display mode.",
 											"type": "string"
 										}
@@ -2627,7 +2878,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -2653,7 +2908,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -2662,6 +2920,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -2712,6 +2974,11 @@
 											"description": "Runtime pricing overrides keyed by raw model name.",
 											"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 											"type": "object"
+										},
+										"project": {
+											"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+											"type": "string"
 										},
 										"since": {
 											"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -2803,7 +3070,12 @@
 								},
 								"costSource": {
 									"description": "Source for statusline cost calculation.",
-									"enum": ["auto", "ccusage", "cc", "both"],
+									"enum": [
+										"auto",
+										"ccusage",
+										"cc",
+										"both"
+									],
 									"markdownDescription": "Source for statusline cost calculation.",
 									"type": "string"
 								},
@@ -2836,7 +3108,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -2875,7 +3151,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -2884,6 +3163,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -2936,8 +3219,8 @@
 									"type": "object"
 								},
 								"project": {
-									"description": "Filter to a project name or path.",
-									"markdownDescription": "Filter to a project name or path.",
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
 									"type": "string"
 								},
 								"projectAliases": {
@@ -2993,9 +3276,19 @@
 									"type": "string"
 								},
 								"tokenLimit": {
+									"anyOf": [
+										{
+											"pattern": "^(max|\\+?0*[1-9][0-9]*)$",
+											"type": "string"
+										},
+										{
+											"format": "uint64",
+											"minimum": 1.0,
+											"type": "integer"
+										}
+									],
 									"description": "Token limit for session block calculations.",
-									"markdownDescription": "Token limit for session block calculations.",
-									"type": "string"
+									"markdownDescription": "Token limit for session block calculations."
 								},
 								"until": {
 									"description": "Filter until date (inclusive).",
@@ -3004,7 +3297,12 @@
 								},
 								"visualBurnRate": {
 									"description": "Visual burn-rate display mode.",
-									"enum": ["off", "emoji", "text", "emoji-text"],
+									"enum": [
+										"off",
+										"emoji",
+										"text",
+										"emoji-text"
+									],
 									"markdownDescription": "Visual burn-rate display mode.",
 									"type": "string"
 								}
@@ -3077,7 +3375,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -3108,7 +3410,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -3117,6 +3422,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -3247,7 +3556,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -3278,7 +3591,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -3287,6 +3603,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -3417,7 +3737,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -3448,7 +3772,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -3457,6 +3784,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -3587,7 +3918,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -3618,7 +3953,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -3627,6 +3965,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -3688,6 +4030,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -3760,7 +4117,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -3791,7 +4152,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -3800,6 +4164,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -3861,6 +4229,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -3941,7 +4323,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -3972,7 +4358,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -3981,6 +4370,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -4111,7 +4504,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -4142,7 +4539,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -4151,6 +4551,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -4281,7 +4685,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -4312,7 +4720,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -4321,6 +4732,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -4451,7 +4866,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -4482,7 +4901,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -4491,6 +4913,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -4552,6 +4978,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -4624,7 +5065,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -4655,7 +5100,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -4664,6 +5112,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -4725,6 +5177,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -4797,7 +5263,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -4823,7 +5293,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -4832,6 +5305,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -4896,7 +5373,12 @@
 										"speed": {
 											"default": "auto",
 											"description": "Codex speed normalization strategy.",
-											"enum": ["auto", "standard", "fast", "flex"],
+											"enum": [
+												"auto",
+												"standard",
+												"fast",
+												"flex"
+											],
 											"markdownDescription": "Codex speed normalization strategy.",
 											"type": "string"
 										},
@@ -4960,7 +5442,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -4986,7 +5472,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -4995,6 +5484,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -5059,7 +5552,12 @@
 										"speed": {
 											"default": "auto",
 											"description": "Codex speed normalization strategy.",
-											"enum": ["auto", "standard", "fast", "flex"],
+											"enum": [
+												"auto",
+												"standard",
+												"fast",
+												"flex"
+											],
 											"markdownDescription": "Codex speed normalization strategy.",
 											"type": "string"
 										},
@@ -5123,7 +5621,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -5149,7 +5651,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -5158,6 +5663,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -5222,7 +5731,12 @@
 										"speed": {
 											"default": "auto",
 											"description": "Codex speed normalization strategy.",
-											"enum": ["auto", "standard", "fast", "flex"],
+											"enum": [
+												"auto",
+												"standard",
+												"fast",
+												"flex"
+											],
 											"markdownDescription": "Codex speed normalization strategy.",
 											"type": "string"
 										},
@@ -5234,6 +5748,115 @@
 										"until": {
 											"description": "Filter until date (inclusive).",
 											"markdownDescription": "Filter until date (inclusive).",
+											"type": "string"
+										}
+									},
+									"type": "object"
+								},
+								"statusline": {
+									"additionalProperties": false,
+									"properties": {
+										"jq": {
+											"type": "string"
+										},
+										"json": {
+											"type": "boolean"
+										},
+										"mode": {
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
+											"type": "string"
+										},
+										"noCost": {
+											"type": "boolean"
+										},
+										"noOffline": {
+											"type": "boolean"
+										},
+										"offline": {
+											"default": true,
+											"type": "boolean"
+										},
+										"pricingOverrides": {
+											"additionalProperties": {
+												"additionalProperties": false,
+												"properties": {
+													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove200kTokens": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheReadInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheReadInputTokenCostAbove200kTokens": {
+														"format": "double",
+														"type": "number"
+													},
+													"fastMultiplier": {
+														"format": "double",
+														"type": "number"
+													},
+													"flexMultiplier": {
+														"format": "double",
+														"type": "number"
+													},
+													"inputCostPerToken": {
+														"format": "double",
+														"type": "number"
+													},
+													"inputCostPerTokenAbove200kTokens": {
+														"format": "double",
+														"type": "number"
+													},
+													"maxInputTokens": {
+														"format": "uint64",
+														"minimum": 0.0,
+														"type": "integer"
+													},
+													"outputCostPerToken": {
+														"format": "double",
+														"type": "number"
+													},
+													"outputCostPerTokenAbove200kTokens": {
+														"format": "double",
+														"type": "number"
+													}
+												},
+												"type": "object"
+											},
+											"type": "object"
+										},
+										"since": {
+											"type": "string"
+										},
+										"singleThread": {
+											"type": "boolean"
+										},
+										"speed": {
+											"enum": [
+												"auto",
+												"standard",
+												"fast",
+												"flex"
+											],
+											"type": "string"
+										},
+										"timezone": {
+											"type": "string"
+										},
+										"until": {
 											"type": "string"
 										}
 									},
@@ -5286,7 +5909,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -5312,7 +5939,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -5321,6 +5951,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -5385,8 +6019,28 @@
 										"speed": {
 											"default": "auto",
 											"description": "Codex speed normalization strategy.",
-											"enum": ["auto", "standard", "fast", "flex"],
+											"enum": [
+												"auto",
+												"standard",
+												"fast",
+												"flex"
+											],
 											"markdownDescription": "Codex speed normalization strategy.",
+											"type": "string"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
 											"type": "string"
 										},
 										"timezone": {
@@ -5452,7 +6106,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -5478,7 +6136,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -5487,6 +6148,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -5551,8 +6216,27 @@
 								"speed": {
 									"default": "auto",
 									"description": "Codex speed normalization strategy.",
-									"enum": ["auto", "standard", "fast", "flex"],
+									"enum": [
+										"auto",
+										"standard",
+										"fast",
+										"flex"
+									],
 									"markdownDescription": "Codex speed normalization strategy.",
+									"type": "string"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
 									"type": "string"
 								},
 								"timezone": {
@@ -5676,7 +6360,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -5702,7 +6390,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -5711,6 +6402,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -5762,6 +6457,11 @@
 									"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 									"type": "object"
 								},
+								"project": {
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"type": "string"
+								},
 								"recent": {
 									"description": "Show recent session blocks.",
 									"markdownDescription": "Show recent session blocks.",
@@ -5790,9 +6490,19 @@
 									"type": "string"
 								},
 								"tokenLimit": {
+									"anyOf": [
+										{
+											"pattern": "^(max|\\+?0*[1-9][0-9]*)$",
+											"type": "string"
+										},
+										{
+											"format": "uint64",
+											"minimum": 1.0,
+											"type": "integer"
+										}
+									],
 									"description": "Token limit for session block calculations.",
-									"markdownDescription": "Token limit for session block calculations.",
-									"type": "string"
+									"markdownDescription": "Token limit for session block calculations."
 								},
 								"until": {
 									"description": "Filter until date (inclusive).",
@@ -5895,6 +6605,9 @@
 						"codex session": {
 							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/session"
 						},
+						"codex statusline": {
+							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/statusline"
+						},
 						"codex weekly": {
 							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/weekly"
 						},
@@ -5906,6 +6619,9 @@
 						},
 						"codex:session": {
 							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/session"
+						},
+						"codex:statusline": {
+							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/statusline"
 						},
 						"codex:weekly": {
 							"$ref": "#/definitions/ccusage-config/properties/codex/properties/commands/properties/weekly"
@@ -5986,7 +6702,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -6012,7 +6732,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -6021,6 +6744,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -6073,8 +6800,8 @@
 									"type": "object"
 								},
 								"project": {
-									"description": "Filter to a project name or path.",
-									"markdownDescription": "Filter to a project name or path.",
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
 									"type": "string"
 								},
 								"projectAliases": {
@@ -6352,7 +7079,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -6383,7 +7114,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -6392,6 +7126,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -6442,6 +7180,11 @@
 									"description": "Runtime pricing overrides keyed by raw model name.",
 									"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 									"type": "object"
+								},
+								"project": {
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"type": "string"
 								},
 								"since": {
 									"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -6618,7 +7361,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -6649,7 +7396,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -6658,6 +7408,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -6708,6 +7462,11 @@
 									"description": "Runtime pricing overrides keyed by raw model name.",
 									"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 									"type": "object"
+								},
+								"project": {
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"type": "string"
 								},
 								"since": {
 									"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -6761,7 +7520,12 @@
 								"costSource": {
 									"default": "auto",
 									"description": "Source for statusline cost calculation.",
-									"enum": ["auto", "ccusage", "cc", "both"],
+									"enum": [
+										"auto",
+										"ccusage",
+										"cc",
+										"both"
+									],
 									"markdownDescription": "Source for statusline cost calculation.",
 									"type": "string"
 								},
@@ -6802,6 +7566,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -6869,7 +7637,12 @@
 								"visualBurnRate": {
 									"default": "off",
 									"description": "Visual burn-rate display mode.",
-									"enum": ["off", "emoji", "text", "emoji-text"],
+									"enum": [
+										"off",
+										"emoji",
+										"text",
+										"emoji-text"
+									],
 									"markdownDescription": "Visual burn-rate display mode.",
 									"type": "string"
 								}
@@ -6923,7 +7696,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -6949,7 +7726,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -6958,6 +7738,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -7009,6 +7793,11 @@
 									"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 									"type": "object"
 								},
+								"project": {
+									"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+									"type": "string"
+								},
 								"since": {
 									"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
 									"markdownDescription": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -7020,7 +7809,7 @@
 									"type": "boolean"
 								},
 								"startOfWeek": {
-									"default": "sunday",
+									"default": "monday",
 									"description": "First day of week for weekly grouping.",
 									"enum": [
 										"sunday",
@@ -7137,7 +7926,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -7168,7 +7961,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -7177,6 +7973,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -7307,7 +8107,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -7338,7 +8142,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -7347,6 +8154,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -7477,7 +8288,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -7508,7 +8323,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -7517,6 +8335,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -7647,7 +8469,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -7678,7 +8504,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -7687,6 +8516,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -7748,6 +8581,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -7820,7 +8668,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -7851,7 +8703,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -7860,6 +8715,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -7921,6 +8780,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -7995,7 +8868,11 @@
 						"mode": {
 							"default": "auto",
 							"description": "Cost calculation mode.",
-							"enum": ["auto", "calculate", "display"],
+							"enum": [
+								"auto",
+								"calculate",
+								"display"
+							],
 							"markdownDescription": "Cost calculation mode.",
 							"type": "string"
 						},
@@ -8026,7 +8903,10 @@
 						"order": {
 							"default": "asc",
 							"description": "Sort order.",
-							"enum": ["desc", "asc"],
+							"enum": [
+								"desc",
+								"asc"
+							],
 							"markdownDescription": "Sort order.",
 							"type": "string"
 						},
@@ -8035,6 +8915,10 @@
 								"additionalProperties": false,
 								"properties": {
 									"cacheCreationInputTokenCost": {
+										"format": "double",
+										"type": "number"
+									},
+									"cacheCreationInputTokenCostAbove1hr": {
 										"format": "double",
 										"type": "number"
 									},
@@ -8086,6 +8970,11 @@
 							"markdownDescription": "Runtime pricing overrides keyed by raw model name.",
 							"type": "object"
 						},
+						"project": {
+							"description": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+							"markdownDescription": "Filter Claude Code daily, weekly, monthly, session, and blocks reports to one project.",
+							"type": "string"
+						},
 						"since": {
 							"description": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
 							"markdownDescription": "Filter from date (YYYY-MM-DD or YYYYMMDD).",
@@ -8096,6 +8985,20 @@
 							"description": "Disable parallel file processing.",
 							"markdownDescription": "Disable parallel file processing.",
 							"type": "boolean"
+						},
+						"startOfWeek": {
+							"description": "First day of week for weekly grouping.",
+							"enum": [
+								"sunday",
+								"monday",
+								"tuesday",
+								"wednesday",
+								"thursday",
+								"friday",
+								"saturday"
+							],
+							"markdownDescription": "First day of week for weekly grouping.",
+							"type": "string"
 						},
 						"timezone": {
 							"description": "Timezone for date grouping (IANA).",
@@ -8173,7 +9076,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -8204,7 +9111,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -8213,6 +9123,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -8343,7 +9257,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -8374,7 +9292,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -8383,6 +9304,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -8513,7 +9438,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -8544,7 +9473,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -8553,6 +9485,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -8683,7 +9619,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -8714,7 +9654,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -8723,6 +9666,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -8784,6 +9731,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -8856,7 +9818,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -8887,7 +9853,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -8896,6 +9865,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -8957,6 +9930,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -9037,7 +10024,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -9068,7 +10059,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -9077,6 +10071,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -9207,7 +10205,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -9238,7 +10240,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -9247,6 +10252,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -9377,7 +10386,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -9408,7 +10421,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -9417,6 +10433,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -9547,7 +10567,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -9578,7 +10602,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -9587,6 +10614,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -9648,6 +10679,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -9720,7 +10766,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -9751,7 +10801,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -9760,6 +10813,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -9821,6 +10878,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -9901,7 +10972,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -9932,7 +11007,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -9941,6 +11019,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -10071,7 +11153,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -10102,7 +11188,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -10111,6 +11200,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -10241,7 +11334,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -10272,7 +11369,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -10281,6 +11381,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -10411,7 +11515,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -10442,7 +11550,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -10451,6 +11562,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -10512,6 +11627,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -10584,7 +11714,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -10615,7 +11749,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -10624,6 +11761,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -10685,6 +11826,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -10765,7 +11920,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -10796,7 +11955,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -10805,6 +11967,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -10935,7 +12101,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -10966,7 +12136,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -10975,6 +12148,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -11105,7 +12282,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -11136,7 +12317,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -11145,6 +12329,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -11275,7 +12463,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -11306,7 +12498,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -11315,6 +12510,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -11376,6 +12575,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -11448,7 +12662,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -11479,7 +12697,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -11488,6 +12709,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -11549,6 +12774,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -11629,7 +12868,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -11660,7 +12903,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -11669,6 +12915,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -11799,7 +13049,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -11830,7 +13084,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -11839,6 +13096,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -11969,7 +13230,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -12000,7 +13265,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -12009,6 +13277,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -12139,7 +13411,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -12170,7 +13446,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -12179,6 +13458,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -12240,6 +13523,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -12312,7 +13610,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -12343,7 +13645,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -12352,6 +13657,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -12413,6 +13722,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -12493,7 +13816,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -12524,7 +13851,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -12533,6 +13863,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -12663,7 +13997,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -12694,7 +14032,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -12703,6 +14044,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -12833,7 +14178,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -12864,7 +14213,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -12873,6 +14225,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13003,7 +14359,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -13034,7 +14394,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -13043,6 +14406,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13104,6 +14471,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -13176,7 +14558,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -13207,7 +14593,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -13216,6 +14605,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -13277,6 +14670,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -13357,7 +14764,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -13388,7 +14799,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -13397,6 +14811,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13527,7 +14945,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -13558,7 +14980,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -13567,6 +14992,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13697,7 +15126,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -13728,7 +15161,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -13737,6 +15173,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13867,7 +15307,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -13898,7 +15342,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -13907,6 +15354,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -13968,6 +15419,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -14040,7 +15506,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -14071,7 +15541,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -14080,6 +15553,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -14141,6 +15618,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -14221,7 +15712,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -14252,7 +15747,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -14261,6 +15759,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -14391,7 +15893,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -14422,7 +15928,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -14431,6 +15940,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -14561,7 +16074,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -14592,7 +16109,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -14601,6 +16121,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -14731,7 +16255,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -14762,7 +16290,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -14771,6 +16302,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -14832,6 +16367,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -14904,7 +16454,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -14935,7 +16489,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -14944,6 +16501,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -15005,6 +16566,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -15077,7 +16652,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -15108,7 +16687,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -15117,6 +16699,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -15238,7 +16824,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -15269,7 +16859,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -15278,6 +16871,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -15399,7 +16996,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -15430,7 +17031,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -15439,6 +17043,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -15560,7 +17168,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -15591,7 +17203,10 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -15600,6 +17215,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -15660,6 +17279,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -15724,7 +17358,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -15755,7 +17393,10 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -15764,6 +17405,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -15824,6 +17469,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -15904,7 +17563,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -15935,7 +17598,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -15944,6 +17610,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -16074,7 +17744,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -16105,7 +17779,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -16114,6 +17791,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -16244,7 +17925,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -16275,7 +17960,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -16284,6 +17972,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -16414,7 +18106,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -16445,7 +18141,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -16454,6 +18153,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -16515,6 +18218,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -16587,7 +18305,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -16618,7 +18340,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -16627,6 +18352,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -16688,6 +18417,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -16760,7 +18503,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -16786,8 +18533,16 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
+											"type": "string"
+										},
+										"piAgentDir": {
+											"description": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
+											"markdownDescription": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
 											"type": "string"
 										},
 										"piPath": {
@@ -16800,6 +18555,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -16921,7 +18680,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -16947,8 +18710,16 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
+											"type": "string"
+										},
+										"piAgentDir": {
+											"description": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
+											"markdownDescription": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
 											"type": "string"
 										},
 										"piPath": {
@@ -16961,6 +18732,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -17082,7 +18857,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -17108,8 +18887,16 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
+											"type": "string"
+										},
+										"piAgentDir": {
+											"description": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
+											"markdownDescription": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
 											"type": "string"
 										},
 										"piPath": {
@@ -17122,6 +18909,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -17243,7 +19034,11 @@
 										},
 										"mode": {
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -17269,8 +19064,16 @@
 										},
 										"order": {
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
+											"type": "string"
+										},
+										"piAgentDir": {
+											"description": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
+											"markdownDescription": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
 											"type": "string"
 										},
 										"piPath": {
@@ -17283,6 +19086,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -17343,6 +19150,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -17407,7 +19229,11 @@
 								},
 								"mode": {
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -17433,8 +19259,16 @@
 								},
 								"order": {
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
+									"type": "string"
+								},
+								"piAgentDir": {
+									"description": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
+									"markdownDescription": "Path or comma-separated paths to pi agent directories; ccusage reads each directory's `sessions` store.",
 									"type": "string"
 								},
 								"piPath": {
@@ -17447,6 +19281,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -17508,6 +19346,20 @@
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
 								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
+								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
 									"markdownDescription": "Timezone for date grouping (IANA).",
@@ -17538,7 +19390,10 @@
 										"type": "string"
 									}
 								},
-								"required": ["name", "path"],
+								"required": [
+									"name",
+									"path"
+								],
 								"type": "object"
 							},
 							"markdownDescription": "Additional named pi-format session stores included in all-agent reports.",
@@ -17610,7 +19465,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -17641,7 +19500,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -17650,6 +19512,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -17780,7 +19646,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -17811,7 +19681,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -17820,6 +19693,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -17950,7 +19827,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -17981,7 +19862,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -17990,6 +19874,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -18120,7 +20008,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -18151,7 +20043,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -18160,6 +20055,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -18221,6 +20120,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -18293,7 +20207,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -18324,7 +20242,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -18333,6 +20254,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -18394,6 +20319,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",
@@ -18474,7 +20413,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -18505,7 +20448,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -18514,6 +20460,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -18644,7 +20594,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -18675,7 +20629,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -18684,6 +20641,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -18814,7 +20775,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -18845,7 +20810,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -18854,6 +20822,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -18984,7 +20956,11 @@
 										"mode": {
 											"default": "auto",
 											"description": "Cost calculation mode.",
-											"enum": ["auto", "calculate", "display"],
+											"enum": [
+												"auto",
+												"calculate",
+												"display"
+											],
 											"markdownDescription": "Cost calculation mode.",
 											"type": "string"
 										},
@@ -19015,7 +20991,10 @@
 										"order": {
 											"default": "asc",
 											"description": "Sort order.",
-											"enum": ["desc", "asc"],
+											"enum": [
+												"desc",
+												"asc"
+											],
 											"markdownDescription": "Sort order.",
 											"type": "string"
 										},
@@ -19024,6 +21003,10 @@
 												"additionalProperties": false,
 												"properties": {
 													"cacheCreationInputTokenCost": {
+														"format": "double",
+														"type": "number"
+													},
+													"cacheCreationInputTokenCostAbove1hr": {
 														"format": "double",
 														"type": "number"
 													},
@@ -19085,6 +21068,21 @@
 											"description": "Disable parallel file processing.",
 											"markdownDescription": "Disable parallel file processing.",
 											"type": "boolean"
+										},
+										"startOfWeek": {
+											"default": "monday",
+											"description": "First day of week for weekly grouping.",
+											"enum": [
+												"sunday",
+												"monday",
+												"tuesday",
+												"wednesday",
+												"thursday",
+												"friday",
+												"saturday"
+											],
+											"markdownDescription": "First day of week for weekly grouping.",
+											"type": "string"
 										},
 										"timezone": {
 											"description": "Timezone for date grouping (IANA).",
@@ -19157,7 +21155,11 @@
 								"mode": {
 									"default": "auto",
 									"description": "Cost calculation mode.",
-									"enum": ["auto", "calculate", "display"],
+									"enum": [
+										"auto",
+										"calculate",
+										"display"
+									],
 									"markdownDescription": "Cost calculation mode.",
 									"type": "string"
 								},
@@ -19188,7 +21190,10 @@
 								"order": {
 									"default": "asc",
 									"description": "Sort order.",
-									"enum": ["desc", "asc"],
+									"enum": [
+										"desc",
+										"asc"
+									],
 									"markdownDescription": "Sort order.",
 									"type": "string"
 								},
@@ -19197,6 +21202,10 @@
 										"additionalProperties": false,
 										"properties": {
 											"cacheCreationInputTokenCost": {
+												"format": "double",
+												"type": "number"
+											},
+											"cacheCreationInputTokenCostAbove1hr": {
 												"format": "double",
 												"type": "number"
 											},
@@ -19258,6 +21267,20 @@
 									"description": "Disable parallel file processing.",
 									"markdownDescription": "Disable parallel file processing.",
 									"type": "boolean"
+								},
+								"startOfWeek": {
+									"description": "First day of week for weekly grouping.",
+									"enum": [
+										"sunday",
+										"monday",
+										"tuesday",
+										"wednesday",
+										"thursday",
+										"friday",
+										"saturday"
+									],
+									"markdownDescription": "First day of week for weekly grouping.",
+									"type": "string"
 								},
 								"timezone": {
 									"description": "Timezone for date grouping (IANA).",

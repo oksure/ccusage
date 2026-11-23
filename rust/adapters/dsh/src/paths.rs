@@ -1,156 +1,135 @@
 use std::{
-    collections::{BTreeMap, HashSet},
-    env,
-    path::PathBuf,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
 };
 
-use crate::Result;
-use ccusage_adapter_common::collect_files_with_extension;
+use ccusage_adapter_common::roots::{self, RootsEnv};
 
-pub(crate) const DSH_HOME_ENV: &str = "DSH_HOME";
+use ccusage_adapter_common::collect_files_matching;
+
+use crate::{Diagnostics, Result};
+
+pub(super) const DSH_HOME_ENV: &str = "DSH_HOME";
+const DSH_HOME_DIR_NAME: &str = ".dsh";
+const DSH_SESSIONS_DIR_NAME: &str = "sessions";
+const COMPRESSED_SUFFIX: &str = ".zstd";
 
 fn roots() -> Vec<PathBuf> {
-    let env_candidates = env::var(DSH_HOME_ENV).ok().map(|value| {
-        value
-            .split(',')
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
+    roots::resolve(RootsEnv::List(DSH_HOME_ENV), || {
+        crate::cli::home::home_dir()
+            .map(|home| home.join(DSH_HOME_DIR_NAME))
+            .into_iter()
             .collect()
-    });
-    let candidates = env_candidates
-        .filter(|paths: &Vec<PathBuf>| !paths.is_empty())
-        .unwrap_or_else(|| {
-            crate::home::home_dir()
-                .map(|home| vec![home.join(".dsh")])
-                .unwrap_or_default()
-        });
-    let mut seen = HashSet::new();
-    candidates
-        .into_iter()
-        .filter(|path| path.is_dir())
-        .filter(|path| seen.insert(path.clone()))
-        .collect()
+    })
 }
 
-pub(super) fn discover_session_files() -> Result<Vec<PathBuf>> {
+// NOTE(2026-11-16, #2112): DeepSeek Harness retains older immutable log generations after migrating a session. Only the newest generation should contribute usage.
+pub(super) fn discover_session_files(diagnostics: &Diagnostics) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for root in roots() {
-        let sessions = root.join("sessions");
-        if !sessions.is_dir() {
-            continue;
-        }
-        let mut compressed = Vec::new();
-        collect_files_with_extension(&sessions, "zstd", &mut compressed);
-        files.extend(compressed);
-
-        let mut raw = Vec::new();
-        collect_files_with_extension(&sessions, "jsonl", &mut raw);
-        files.extend(raw);
-    }
-    // DSH retains old format generations beside the writable current log.
-    // Pick one generation per session, irrespective of archive modification time.
-    let mut current = BTreeMap::<PathBuf, ((u64, bool), PathBuf)>::new();
-    for path in files {
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        let compressed = name.ends_with(".zstd");
-        let raw = name.strip_suffix(".zstd").unwrap_or(name);
-        let version = if raw == "session.jsonl" {
-            0
-        } else if let Some(version) = raw
-            .strip_prefix("session.v")
-            .and_then(|name| name.strip_suffix(".jsonl"))
-        {
-            let Ok(version) = version.parse::<u64>() else {
+        let mut newest_by_dir = BTreeMap::<PathBuf, (u32, PathBuf)>::new();
+        let mut candidates = Vec::new();
+        collect_files_matching(
+            &root.join(DSH_SESSIONS_DIR_NAME),
+            &|path| session_generation(path).is_some(),
+            &mut candidates,
+            diagnostics,
+        );
+        for file in candidates {
+            let (Some(generation), Some(dir)) = (session_generation(&file), file.parent()) else {
                 continue;
             };
-            version
-        } else {
-            continue;
-        };
-        let Some(parent) = path.parent() else {
-            continue;
-        };
-        let rank = (version, compressed);
-        if current
-            .get(parent)
-            .is_none_or(|(previous, _)| rank > *previous)
-        {
-            current.insert(parent.to_path_buf(), (rank, path));
+            let dir = dir.to_path_buf();
+            match newest_by_dir.get(&dir) {
+                Some((newest, _)) if *newest >= generation => {}
+                _ => {
+                    newest_by_dir.insert(dir, (generation, file));
+                }
+            }
         }
+        files.extend(newest_by_dir.into_values().map(|(_, file)| file));
     }
-    Ok(current.into_values().map(|(_, path)| path).collect())
+    Ok(files)
+}
+
+fn session_generation(path: &Path) -> Option<u32> {
+    let name = path.file_name()?.to_str()?;
+    let name = name.strip_suffix(COMPRESSED_SUFFIX).unwrap_or(name);
+    let stem = name.strip_prefix("session")?.strip_suffix(".jsonl")?;
+    if stem.is_empty() {
+        return Some(0);
+    }
+    let digits = stem.strip_prefix(".v")?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+pub(super) fn is_compressed(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.ends_with(COMPRESSED_SUFFIX))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
-    use ccusage_test_support::{EnvVarsGuard, fs_fixture};
-
     use super::*;
+    use ccusage_test_support::{Environment, fs_fixture};
 
     #[test]
-    fn discovers_raw_and_compressed_session_logs_only() {
-        let fixture = fs_fixture!({
-            "sessions/project/raw/session.jsonl": "{}\n",
-            "sessions/project/compressed/session.jsonl.zstd": "{}\n",
-            "sessions/project/other/events.jsonl": "{}\n",
-            "sessions/project/other/session.jsonl.bak": "{}\n",
-        });
-        let _guard = EnvVarsGuard::set_many([(
-            DSH_HOME_ENV,
-            Some(OsString::from(fixture.root().as_os_str())),
-        )]);
-
-        let files = discover_session_files().unwrap();
-
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|path| path.ends_with("session.jsonl")));
-        assert!(
-            files
-                .iter()
-                .any(|path| path.ends_with("session.jsonl.zstd"))
+    fn parses_session_generations_from_file_names() {
+        assert_eq!(session_generation(Path::new("a/session.jsonl")), Some(0));
+        assert_eq!(session_generation(Path::new("a/session.v4.jsonl")), Some(4));
+        assert_eq!(
+            session_generation(Path::new("a/session.v12.jsonl.zstd")),
+            Some(12)
         );
+        assert_eq!(session_generation(Path::new("a/session.lock")), None);
+        assert_eq!(session_generation(Path::new("a/session.v.jsonl")), None);
+        assert_eq!(session_generation(Path::new("a/session.vx.jsonl")), None);
+        assert_eq!(session_generation(Path::new("a/other.jsonl")), None);
     }
 
     #[test]
-    fn prefers_latest_generation_without_counting_archived_logs() {
+    fn discovers_only_the_newest_generation_per_session_directory() {
         let fixture = fs_fixture!({
-            "sessions/project/one/session.jsonl.zstd": "{}\n",
-            "sessions/project/one/session.v2.jsonl.zstd": "{}\n",
-            "sessions/project/one/session.v3.jsonl.zstd": "{}\n",
-            "sessions/project/two/session.v3.jsonl": "{}\n",
-            "sessions/project/two/session.v9.jsonl.bak": "{}\n",
+            "sessions/--home-u-proj--/s1/session.v3.jsonl.zstd": "",
+            "sessions/--home-u-proj--/s1/session.v4.jsonl.zstd": "",
+            "sessions/--home-u-proj--/s1/session.lock": "",
+            "sessions/--home-u-proj--/s2/session.jsonl": "",
+            "sessions/_no-cwd/s3/session.v4.jsonl": "",
+            "sessions/_no-cwd/s3/notes.jsonl": "",
         });
-        let _guard = EnvVarsGuard::set_many([(
-            DSH_HOME_ENV,
-            Some(OsString::from(fixture.root().as_os_str())),
-        )]);
-        let files = discover_session_files().unwrap();
-        assert_eq!(files.len(), 2);
-        assert!(
-            files
-                .iter()
-                .any(|path| path.ends_with("session.v3.jsonl.zstd"))
-        );
-        assert!(files.iter().any(|path| path.ends_with("session.v3.jsonl")));
+        Environment::with_var(DSH_HOME_ENV, fixture.root()).run(|| {
+            assert_eq!(
+                discover_session_files(&Diagnostics::new("dsh")).unwrap(),
+                vec![
+                    fixture.path("sessions/--home-u-proj--/s1/session.v4.jsonl.zstd"),
+                    fixture.path("sessions/--home-u-proj--/s2/session.jsonl"),
+                    fixture.path("sessions/_no-cwd/s3/session.v4.jsonl"),
+                ]
+            );
+        })
     }
 
     #[test]
-    fn blank_home_falls_back_to_default_home() {
-        let fixture = fs_fixture!({
-            ".dsh/sessions/project/session/session.jsonl": "{}\n",
-        });
-        let home = OsString::from(fixture.root().as_os_str());
-        let _guard = EnvVarsGuard::set_many([
-            (DSH_HOME_ENV, Some(OsString::from("  "))),
-            ("HOME", Some(home.clone())),
-            ("USERPROFILE", Some(home)),
-        ]);
-
-        assert_eq!(discover_session_files().unwrap().len(), 1);
+    fn reads_every_root_listed_in_dsh_home() {
+        let first = fs_fixture!({ "sessions/p/a/session.v4.jsonl": "" });
+        let second = fs_fixture!({ "sessions/p/b/session.v4.jsonl": "" });
+        let value = format!(
+            "{}, ,{},/missing/dsh-home",
+            first.root().display(),
+            second.root().display()
+        );
+        Environment::with_var(DSH_HOME_ENV, &value).run(|| {
+            assert_eq!(
+                discover_session_files(&Diagnostics::new("dsh")).unwrap(),
+                vec![
+                    first.path("sessions/p/a/session.v4.jsonl"),
+                    second.path("sessions/p/b/session.v4.jsonl"),
+                ]
+            );
+        })
     }
 }

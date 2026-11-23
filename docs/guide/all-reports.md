@@ -32,15 +32,11 @@ ccusage daily --by-agent --json
 
 `--sections` accepts `daily`, `weekly`, `monthly`, and `session`. The invoked report section is always included, and table output prints each requested section as a separate table. `--by-agent` adds an `agents` array to daily, weekly, and monthly JSON rows; session rows are already source-specific.
 
-Tables automatically add per-model rows when a period contains multiple
-models. Add `--breakdown` to force those rows even for single-model periods.
-JSON rows always include per-model values under `modelBreakdowns`.
-
 Every section uses the options resolved for the invoked command. For example, `ccusage daily --sections weekly,monthly` applies the `daily` configuration to all three sections; each source's configured date window and timezone are applied while its data is loaded.
 
 ## How Unified Views Work
 
-ccusage detects local usage files from Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, DeepSeek Harness, and ZCode. The same daily, weekly, monthly, and session views can run in two modes:
+ccusage detects local usage files from Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, ZCode, and DeepSeek Harness. The same daily, weekly, monthly, and session views can run in two modes:
 
 | Mode    | Command example        | What it shows                           |
 | ------- | ---------------------- | --------------------------------------- |
@@ -74,8 +70,8 @@ When one tool runs another, usage can be logged by both. OpenCode's Claude Agent
 | Gemini CLI       | `gemini`      | `ccusage gemini daily`      |
 | Antigravity      | `antigravity` | `ccusage antigravity daily` |
 | Grok Build CLI   | `grok`        | `ccusage grok daily`        |
-| DeepSeek Harness | `dsh`         | `ccusage dsh daily`         |
 | ZCode            | `zcode`       | `ccusage zcode daily`       |
+| DeepSeek Harness | `dsh`         | `ccusage dsh daily`         |
 
 ## When to Focus a Source
 
@@ -97,8 +93,8 @@ ccusage qwen daily
 ccusage copilot daily --json
 ccusage gemini session --json
 ccusage grok daily --json
-ccusage dsh daily --json
 ccusage zcode daily --json
+ccusage dsh session --json
 ```
 
 ## Next Steps

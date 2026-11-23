@@ -1,81 +1,79 @@
-# DeepSeek Harness Data Source
+# DeepSeek Harness Data Source (Experimental)
 
-ccusage can read DeepSeek Harness (`dsh`) session logs as a supported local data source. It uses the same daily, monthly, and session report shapes as the other focused sources and includes DSH rows in unified reports.
+> DeepSeek Harness support is experimental. Expect changes while ccusage and [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) continue to evolve.
 
-## Focused Views
+ccusage reads the local session logs that DeepSeek Harness (`dsh`) writes. It supports the standard daily, weekly, monthly, and session reports.
+
+## Usage
 
 ```bash
-# Daily usage
+# Daily, weekly, and monthly usage
 ccusage dsh daily
-
-# Monthly usage
+ccusage dsh weekly
 ccusage dsh monthly
 
-# Usage grouped by DSH session
+# Usage grouped by DeepSeek Harness session
 ccusage dsh session
 ```
 
-When a report period contains more than one model, the table automatically
-adds one row per model with its own token and cost totals. Use
-`--breakdown` when you also want a model row for periods that used only one
-model. JSON reports always include the same data under `modelBreakdowns`.
+Use `ccusage daily`, `ccusage weekly`, `ccusage monthly`, or `ccusage session` to include detected DeepSeek Harness data in a unified report.
 
-## Data Source
+## Data Locations
 
-The adapter reads session logs below `${DSH_HOME:-~/.dsh}/sessions/`. DSH normally writes checksummed Zstandard frames to `session.jsonl.zstd`; it can also write plain `session.jsonl` when compression is disabled.
+By default, ccusage reads session logs from:
 
 ```text
-${DSH_HOME:-~/.dsh}/
-└── sessions/
-    └── --<normalized-cwd>--/
-        └── <encoded-session-id>/
-            ├── session.jsonl.zstd
-            └── session.jsonl
+~/.dsh/sessions/<project>/<session-id>/session.jsonl
+~/.dsh/sessions/<project>/<session-id>/session.v<N>.jsonl
 ```
 
-`DSH_HOME` may contain a comma-separated list of roots when usage from more than one DSH home needs to be combined. Missing roots are skipped.
+Either file can also be zstd-compressed with a `.zstd` suffix. A compressed log that is still being written can end in an incomplete frame; ccusage reads the complete part and skips the rest. A log that ends in an incomplete frame and does not change while ccusage reads it, or one with a corrupt frame, is reported in a skipped-input warning, and its complete part still counts (see [Debug Options](/guide/cli-options#debug-options)).
 
-## Accounting
+DeepSeek Harness keeps older log generations next to the newest one after it migrates a session to a new format. ccusage reads only the newest generation in each session directory, so the same requests are not counted twice.
 
-- `assistant/chunk` records whose chunk type is `usage` provide an early usage sample.
-- `assistant/message.usage` is the final sample for the same turn and step when present.
-- The adapter keeps one latest sample per `(turn, step)` and lets the finalized message replace the streaming sample, matching DSH's token meter behavior.
-- `inputTokens`, `cacheReadTokens`, `cacheWriteTokens`, and `outputTokens` map to ccusage's uncached input, cache read, cache creation, and output buckets.
-- DSH's `reasoningTokens` is metadata within the output accounting and is not added a second time.
-- Provider-qualified model names are tried before raw model names for pricing lookup. `--mode display` reports usage without requiring pricing data.
+## Custom Data Roots
 
-The adapter counts usage events, not compaction summaries, tool events, or packed text/reasoning delta rows. Failed requests that have no usage event are not counted.
+Set `DSH_HOME` to one or more comma-separated roots. Setting it replaces the default `~/.dsh` location. Each root must contain a `sessions/` directory; roots that do not exist are skipped, and a request found in more than one root is counted once.
+
+```bash
+DSH_HOME="$HOME/.dsh,/archive/dsh" ccusage dsh daily
+```
+
+## Supported Reports
+
+| Command               | Description                             | Related Report                          |
+| --------------------- | --------------------------------------- | --------------------------------------- |
+| `ccusage dsh daily`   | Group usage by day                      | [Daily Usage](/guide/daily-reports)     |
+| `ccusage dsh weekly`  | Group usage by week                     | [Weekly Usage](/guide/weekly-reports)   |
+| `ccusage dsh monthly` | Group usage by month                    | [Monthly Usage](/guide/monthly-reports) |
+| `ccusage dsh session` | Group usage by DeepSeek Harness session | [Session Usage](/guide/session-reports) |
+
+Session rows are keyed by the session ID from the log header, such as `session-<uuid>`.
+
+## Token and Cost Data
+
+ccusage counts the usage recorded on assistant messages, failed or aborted assistant attempts, and compaction summaries. When a message or attempt has no settled usage, ccusage uses the last usage its stream reported, as DeepSeek Harness itself does. Assistant messages and attempts are attributed to the provider and model of the most recent request; compaction summaries use the provider and model they name. Input, output, cache read, and cache write tokens are recorded separately by DeepSeek Harness, so input tokens do not include cache tokens.
+
+A forked session starts with a copy of its parent's log. ccusage counts only the requests made after the fork point, so a parent and its forks are not counted twice. A fork whose log was cut off before the end of the copied history is skipped, because everything in it belongs to the parent.
+
+When copies of a request disagree, ccusage keeps the copy with the most billable tokens. If the totals match, it prefers the copy with more output tokens.
+
+DeepSeek Harness does not log usage for the requests that generate session titles, so those requests are not included.
+
+DeepSeek Harness does not record costs, so ccusage calculates them from token counts and known model pricing. `auto` and `calculate` produce the same result, and `display` shows `$0.00`. Requests through DeepSeek's own API-key and account providers use DeepSeek pricing, including DeepSeek's peak and off-peak rates. Requests that name another provider look up pricing for that provider's model first, then for the bare model ID, and keep that flat rate even when the bare DeepSeek model ID resolves to DeepSeek's own row. A model without known pricing remains visible with a missing-pricing warning.
+
+For `deepseek-flash`, each request's timestamp selects the peak or off-peak token rates, including cache reads. Peak windows are Monday through Friday, 01:00–04:00 and 06:00–10:00 UTC. All other hours, including weekends, use half the peak rates. The report timezone does not change the rate. DeepSeek retired V4 Flash but still accepts `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp`, so those IDs use V4 Flash rates until 04:00 UTC on September 10, 2026 and then use `deepseek-flash` rates. `deepseek-v4-pro` keeps its existing rates across that cutoff.
+
+ccusage applies peak rates during those windows even on Chinese public holidays. Cost estimates for those hours can therefore exceed the vendor's charges. [DeepSeek pricing](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ## Environment Variables
 
-| Variable | Description |
-| --- | --- |
-| `DSH_HOME` | Override the DSH home, or provide comma-separated DSH homes |
-| `LOG_LEVEL` | Adjust verbosity (`0` silent through `5` trace) |
+| Variable   | Description                                                                 |
+| ---------- | --------------------------------------------------------------------------- |
+| `DSH_HOME` | Comma-separated roots containing `sessions/`; replaces the `~/.dsh` default |
 
-## Configuration
+## Troubleshooting
 
-The `dsh` namespace supports the shared report options:
-
-```json
-{
-	"dsh": {
-		"defaults": {
-			"offline": true
-		},
-		"commands": {
-			"session": {
-				"json": true
-			}
-		}
-	}
-}
-```
-
-The data root itself is selected by `DSH_HOME`, not by the ccusage configuration file.
-
-## Related Guides
-
-- [All Sources](/guide/all-reports) - Include DSH with every detected source
-- [Session Usage](/guide/session-reports) - Compare conversation-level usage
-- [Environment Variables](/guide/environment-variables) - Configure data roots
+::: details No DeepSeek Harness usage data found
+Check that `~/.dsh/sessions/` contains session directories with `session.jsonl`, `session.v<N>.jsonl`, or `.zstd`-compressed versions of those files. If your data lives elsewhere, set `DSH_HOME` to the directory that contains `sessions/`.
+:::

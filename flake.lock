@@ -138,23 +138,23 @@
     "litellm": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-wM7YzgazJT2W4tpzDx2LbOxW64RqiXe5GcYmQ0eZVog=",
+        "narHash": "sha256-CcMfqkMcMijWMIZKY62gW7UHmrSikb2atlMu5PWFnhY=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/d2bae98d97c6b9905bdebd96fde8b3d34176b857/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/f409bfd8025f1da52cf7342e98175b14c0a025aa/model_prices_and_context_window.json"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/d2bae98d97c6b9905bdebd96fde8b3d34176b857/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/f409bfd8025f1da52cf7342e98175b14c0a025aa/model_prices_and_context_window.json"
       }
     },
     "models-dev": {
       "flake": false,
       "locked": {
-        "lastModified": 1794616949,
-        "narHash": "sha256-BM1PqNP178/1TG3yyj4mHla5lZltEz7oGMMFCDvl3/8=",
+        "lastModified": 1795458500,
+        "narHash": "sha256-xWbgTV19qry6D5ZQ47x1n4rVCNDK84p/4/0Jqi6EGSE=",
         "owner": "anomalyco",
         "repo": "models.dev",
-        "rev": "a5458bdc8326d995619413b54425db97e911f4d4",
+        "rev": "b55f4ee20cd55b7ad6386812d99462875cbba044",
         "type": "github"
       },
       "original": {
@@ -194,22 +194,6 @@
         "type": "github"
       }
     },
-    "pnpm-nixpkgs": {
-      "locked": {
-        "lastModified": 1793977579,
-        "narHash": "sha256-WrSODdZFVIs/Hh2NzC0bY+ROByi0bATg8WfePX8dPj8=",
-        "owner": "NixOS",
-        "repo": "nixpkgs",
-        "rev": "4fe25e12eb9f4c744966dd3de5a05246cf098601",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "ref": "nixpkgs-unstable",
-        "repo": "nixpkgs",
-        "type": "github"
-      }
-    },
     "root": {
       "inputs": {
         "agent-skills": "agent-skills",
@@ -220,7 +204,6 @@
         "litellm": "litellm",
         "models-dev": "models-dev",
         "nixpkgs": "nixpkgs",
-        "pnpm-nixpkgs": "pnpm-nixpkgs",
         "rust-overlay": "rust-overlay",
         "tirith-nixpkgs": "tirith-nixpkgs",
         "treefmt-nix": "treefmt-nix_2"

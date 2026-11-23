@@ -71,10 +71,11 @@ ccusage reads local usage data from coding agent CLIs and turns it into daily, w
 | Gemini CLI         | `ccusage gemini daily`      |
 | Antigravity        | `ccusage antigravity daily` |
 | Grok Build CLI     | `ccusage grok daily`        |
-| DeepSeek Harness   | `ccusage dsh daily`         |
 | ZCode              | `ccusage zcode daily`       |
+| DeepSeek Harness   | `ccusage dsh daily`         |
 
 Use `ccusage daily`, `ccusage weekly`, `ccusage monthly`, or `ccusage session` to include every detected source in one report.
+Use `ccusage <agent> weekly` for a focused weekly report, such as `ccusage codex weekly`.
 
 ## Installation
 
@@ -111,6 +112,7 @@ bunx ccusage monthly  # All detected sources by month
 bunx ccusage session  # All detected sources by session
 bunx ccusage blocks   # Claude Code 5-hour billing windows
 bunx ccusage statusline  # Claude Code status line for hooks (Beta)
+bunx ccusage codex statusline  # Preview Codex usage; --mcp serves its native statusline
 
 # Source-focused reports and options
 bunx ccusage claude daily --mode display
@@ -130,10 +132,11 @@ bunx ccusage copilot daily
 bunx ccusage gemini daily
 bunx ccusage antigravity daily
 bunx ccusage grok daily
-bunx ccusage dsh daily
 bunx ccusage zcode daily
+bunx ccusage dsh daily
 bunx ccusage pi daily --pi-path /path/to/sessions
 bunx ccusage pi daily --pi-path /path/to/sessions,/archive/pi/sessions
+bunx ccusage pi daily --pi-agent-dir ~/.pi/agent
 
 # Explicit unified report
 bunx ccusage daily --all
@@ -164,11 +167,11 @@ bunx ccusage monthly --compact  # Compact monthly report
 - 📊 **Daily Report**: View token usage and costs aggregated by date
 - 📅 **Monthly Report**: View token usage and costs aggregated by month
 - 💬 **Session Report**: View usage grouped by conversation sessions
-- 🤖 **Unified CLI Reports**: View Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, DeepSeek Harness, and ZCode usage from one CLI
+- 🤖 **Unified CLI Reports**: View Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, ZCode, and DeepSeek Harness usage from one CLI
 - ⏰ **5-Hour Blocks Report**: Track usage within Claude's billing windows with active block monitoring
-- 🚀 **Statusline Integration**: Compact usage display for Claude Code status bar hooks (Beta)
+- 🚀 **Statusline Summaries**: Claude Code hook integration (Beta) and a Codex native statusline provider (experimental)
 - 🤖 **Model Tracking**: See which models are used across supported sources
-- 📊 **Model Breakdown**: Multi-model periods expand automatically; use `--breakdown` to force per-model rows for single-model periods
+- 📊 **Model Breakdown**: View per-model cost breakdown with `--breakdown` flag
 - 📅 **Date Filtering**: Filter reports by date range using `--since` and `--until`
 - ⏱️ **Recent Periods**: Jump to today, this week, or this month with `--last 1` on any daily, weekly, or monthly report
 - 📁 **Custom Paths**: Support for custom local data directory locations
@@ -185,6 +188,10 @@ bunx ccusage monthly --compact  # Compact monthly report
 - 🏗️ **Claude Instance Support**: Group Claude Code usage by project with `--instances` and filter by specific projects
 - 🌍 **Timezone Support**: Configure timezone for date grouping with `--timezone` option
 - ⚙️ **Configuration Files**: Set defaults with JSON configuration files, complete with IDE autocomplete and validation
+
+## Telemetry
+
+After a first-run notice, official releases send at most one usage ping per UTC day (version, OS, CPU architecture, first command name, and a random installation ID) to understand adoption. Nothing from your agent logs is sent. Collection is off with `--offline` and in CI. Opt out with `ccusage telemetry disable` or `DO_NOT_TRACK=1`. The client, collector, release pipeline and [aggregate dashboard](https://telemetry.ccusage.com/) are public. See [Telemetry](https://ccusage.com/guide/telemetry) for details.
 
 ## Documentation
 
