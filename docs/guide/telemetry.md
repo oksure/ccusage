@@ -1,13 +1,13 @@
 # Telemetry
 
-Official ccusage releases collect minimal usage data so the project can understand adoption and platform support. Collection is on by default after the first-run notice, sends at most one small ping per UTC day, and can be turned off with one command. Agent logs stay on your machine.
+Official ccusage releases collect minimal usage data so the project can understand adoption and platform support. Collection is on by default after the first-run notice (statusline commands have no notice; see below), sends at most one small ping per UTC day, and can be turned off with one command. Agent logs stay on your machine.
 
 ## Fully Transparent
 
 Every part of the pipeline is public, so you never have to take this page's word for it:
 
 - **Client source** - the code that decides what to send and when lives in [`rust/crates/ccusage/src/telemetry.rs`](https://github.com/ccusage/ccusage/blob/main/rust/crates/ccusage/src/telemetry.rs).
-- **Server source** - the collector that receives the ping is a small Cloudflare Worker in [`apps/telemetry`](https://github.com/ccusage/ccusage/tree/main/apps/telemetry), in the same repository. You can read exactly what it validates and stores.
+- **Server source** - the collector that receives the ping is a small Cloudflare Worker in [`telemetry`](https://github.com/ccusage/ccusage/tree/main/telemetry), in the same repository. You can read exactly what it validates and stores.
 - **Public statistics** - the [usage dashboard](https://telemetry.ccusage.com/) publishes the daily aggregates used to understand adoption. Its [JSON endpoint](https://telemetry.ccusage.com/v1/stats) is public too; neither exposes installation IDs.
 - **One definition of the payload** - the ping's format is defined once, as the Rust [`Ping`](https://github.com/ccusage/ccusage/blob/main/rust/crates/ccusage-telemetry/src/lib.rs) type. The Worker's validation schema is generated from it, and CI fails if the two ever disagree, so the CLI cannot quietly start sending a field the collector does not document.
 - **Builds and npm publishing** - release binaries are built and published to npm by the public [release workflow](https://github.com/ccusage/ccusage/blob/main/.github/workflows/release.yaml) on GitHub Actions, never from a developer machine. Every package is published with [npm provenance](https://docs.npmjs.com/generating-provenance-statements), so the npm page for each version links to the exact commit and workflow run that produced it.
@@ -16,7 +16,7 @@ Builds you compile yourself with `cargo build` contain no collector address and 
 
 ## What Is Sent
 
-After the first-run notice, the first eligible ccusage run of each UTC day sends one JSON document:
+After the first-run notice, or from the first statusline run, the first eligible ccusage run of each UTC day sends one JSON document:
 
 ```json
 {
@@ -39,7 +39,7 @@ After the first-run notice, the first eligible ccusage run of each UTC day sends
 
 That is the complete list. ccusage never sends anything read from your agent logs: no token counts, costs, model names, project names, paths, session IDs, or prompts. Arguments and option values are not sent either.
 
-The ping runs in the background. It never changes report output, never writes to stdout, and a slow or failed request is dropped without a retry.
+The ping is sent by a short-lived background copy of ccusage, so the command you ran, including statusline, never waits for the network. It never changes report output, never writes to stdout, and a slow or failed request is dropped without a retry.
 
 ## What Is Stored
 
@@ -56,15 +56,17 @@ Each breakdown keeps up to 20 groups with the highest observed counts per day. S
 
 An active environment means a distinct random installation ID observed in the relevant window, not a verified person. Multiple devices and reset IDs can increase counts; opt-outs, blocked requests and failed sends can reduce them. These are adoption indicators, not an exact population or a guaranteed lower bound. Command breakdowns are omitted because only the first command of each UTC day is reported.
 
-Daily aggregates are generated after 00:15 UTC. The [aggregate JSON](https://telemetry.ccusage.com/v1/stats) is cached for up to one hour at the edge and five minutes in browsers. Missing days appear as gaps, not zero activity. An empty dashboard means no aggregates are available yet; an error or stale data is shown explicitly.
+Daily aggregates are generated after 00:15 UTC. The [aggregate JSON](https://telemetry.ccusage.com/v1/stats) is cached at the edge until the next aggregate is published, and for up to five minutes in browsers. Missing days appear as gaps, not zero activity. An empty dashboard means no aggregates are available yet; an error or stale data is shown explicitly.
 
 Analytics Engine can sample data, particularly over longer query windows. New aggregates include `samplingObserved` to report whether a query observed a sampling interval greater than one; older archives may omit that metadata. The interval is not an error estimate, and counts are not scaled by it. The dashboard warns about observed sampling and inconsistent window counts, such as a monthly count below the weekly count, without changing the returned figures. See Cloudflare's [sampling documentation](https://developers.cloudflare.com/analytics/analytics-engine/sampling/) and [sampling FAQ](https://developers.cloudflare.com/analytics/faq/wae-faqs/).
 
-Each scheduled run recomputes the previous three completed UTC days and rebuilds the public snapshot from daily archives. This recovers missed runs within that lookback and repairs a corrupted public snapshot without discarding valid archives. Longer outages remain visible as gaps. A daily GitHub Actions health check runs at 02:23 UTC, after the public cache can refresh, and fails if the previous UTC day is absent. Workers request logs remain disabled.
+Each scheduled run recomputes the previous three completed UTC days and rebuilds the public snapshot from daily archives. This recovers missed runs within that lookback and repairs a corrupted public snapshot without discarding valid archives. Longer outages remain visible as gaps. A daily GitHub Actions health check runs at 02:23 UTC and fails if the previous UTC day is absent. Workers request logs remain disabled.
 
 ## First-Run Notice
 
-The first eligible invocation saves its notification state and prints a short notice to stderr explaining what is collected and how to opt out. That invocation does not send a ping; collection can start on a subsequent invocation. `--json` output on stdout is unaffected. The `statusline` command neither prints the notice nor sends anything until another command has shown it. Environments that only use statusline therefore remain unmeasured until that happens.
+The first eligible invocation saves its notification state and prints a short notice to stderr explaining what is collected and how to opt out. That invocation does not send a ping; collection can start on a subsequent invocation. `--json` output on stdout is unaffected.
+
+The `statusline` and `codex statusline` commands print no notice. Claude Code consumes their output and redraws it every few seconds, so a notice there would never be read. They send the daily ping without one, and this page and the [statusline guide](/guide/statusline) disclose it instead. Opting out works the same way for them.
 
 ## Opting Out
 
@@ -79,7 +81,7 @@ export CCUSAGE_TELEMETRY_DISABLED=1
 export DO_NOT_TRACK=1
 ```
 
-Telemetry is also off automatically in CI and when `--offline` is selected. If the settings cannot be read or updated safely, no ping is sent.
+Telemetry is also off automatically in CI and when you select `--offline` on the command line or in the config file. Statusline commands use offline pricing by default; that default does not turn telemetry off, but an explicit `--offline` does. If the settings cannot be read or updated safely, no ping is sent.
 
 Disabling deletes the stored anonymous ID, so enabling it again later starts over as a new anonymous user.
 

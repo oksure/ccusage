@@ -1,10 +1,10 @@
 //! The anonymous daily usage ping, shared by the CLI that sends it and the
-//! collector Worker in `apps/telemetry` that validates it.
+//! collector Worker in `telemetry` that validates it.
 //!
 //! [`Ping`] is the single definition of the wire format. The Worker never
 //! restates it: `generate-telemetry-schema` turns it into a JSON Schema module
 //! that the Worker validates against and derives its TypeScript type from, and
-//! the `telemetry-schema` flake check fails when that module drifts.
+//! `nix fmt` regenerates that module whenever this crate changes.
 
 use schemars::{JsonSchema, r#gen::SchemaSettings};
 use serde::Serialize;
