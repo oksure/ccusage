@@ -1,10 +1,31 @@
-(require '[babashka.cli :as cli]
-         '[babashka.fs :as fs]
-         '[babashka.process :as process]
-         '[cheshire.core :as json]
-         '[clojure.string :as str])
+(ns compare-pr-performance.data
+  (:require [babashka.cli :as cli]
+            [cheshire.core :as json]
+            [clojure.string :as str]))
 
 (def default-commands ["claude daily" "claude session" "codex daily" "daily"])
+
+(def shape-fixtures
+  [{:fixture :many-files :option :many-files-fixture-dir :label "many small files"
+    :desc "Claude logs spread as many small files over many project directories, so discovery dominates"}
+   {:fixture :proxy :option :proxy-fixture-dir :label "requestless proxy"
+    :desc "Claude logs written through a gateway that drops `requestId`, so responses are deduplicated along `uuid`/`parentUuid` chains"}
+   {:fixture :small :option :small-fixture-dir :label "tiny"
+    :desc "a few MiB of Claude logs, so fixed startup cost such as building the pricing map dominates"}
+   {:fixture :opencode :option :opencode-fixture-dir :label "large OpenCode database" :env-var "OPENCODE_DATA_DIR"
+    :desc "a WAL-mode `opencode.db` whose `session_message` payloads, up to 48 KiB, hold long content before their token counts, so reading payloads dominates"}])
+
+(def median-mtime "{median-mtime}")
+(def recent-mtime "{recent-mtime}")
+
+(def shape-commands
+  [{:fixture :large :command (str "claude daily --since " median-mtime)}
+   {:fixture :large :command (str "claude daily --since " recent-mtime)}
+   {:fixture :large :command "codex session"}
+   {:fixture :many-files :command "claude daily"}
+   {:fixture :proxy :command "claude daily"}
+   {:fixture :small :command "daily"}
+   {:fixture :opencode :command "opencode daily"}])
 
 (def cli-spec
   {:base-bin {:ref "FILE" :desc "Base ccusage binary, built from the PR's base commit"}
@@ -13,22 +34,31 @@
    :head-sha {:ref "SHA"}
    :fixture-dir {:ref "DIR" :desc "Claude fixture (CLAUDE_CONFIG_DIR)"}
    :codex-fixture-dir {:ref "DIR" :desc "Codex fixture (CODEX_HOME)"}
+   :grok-fixture-dir {:ref "DIR" :desc "Grok fixture (GROK_HOME); optional"}
+   :many-files-fixture-dir {:ref "DIR" :desc "Claude fixture generated with --claude-shape many-small-files; optional"}
+   :proxy-fixture-dir {:ref "DIR" :desc "Claude fixture generated with --claude-shape requestless-proxy; optional"}
+   :small-fixture-dir {:ref "DIR" :desc "Claude fixture of a few MiB; optional"}
+   :opencode-fixture-dir {:ref "DIR" :desc "OpenCode fixture (OPENCODE_DATA_DIR) generated with --opencode-output-dir; optional"}
    :output {:ref "FILE"}
    :runs {:coerce :long :default 11 :ref "N" :desc "Interleaved measured rounds; at least 3"}
    :warmup {:coerce :long :default 2 :ref "N" :desc "Interleaved warmup rounds"}
    :threshold {:coerce :double :default 0.1 :ref "RATIO" :desc "CPU-time and RSS change that counts as a regression"}
+;; NOTE(2026-11-21, #2449): Three 11-round byte-copy control runs on the Linux runner kept all 33 rows' median wall ratios within 4% of 1.00. Twice that stays clear of that noise and still catches #2407's 1.3x.
+   :wall-threshold {:coerce :double :default 0.08 :ref "RATIO" :desc "Wall-time change that counts as a regression"}
    :help {:alias :h :coerce :boolean}})
 
 (defn fail! [message data]
   (throw (ex-info message data)))
 
-(defn assert-sample-options [{:keys [runs warmup threshold]}]
+(defn assert-sample-options [{:keys [runs warmup threshold wall-threshold]}]
   (when (< runs 3)
     (fail! "--runs must be at least 3" {:kind :invalid-cli}))
   (when (< warmup 0)
     (fail! "--warmup must be a non-negative integer" {:kind :invalid-cli}))
   (when-not (< 0 threshold 1)
-    (fail! "--threshold must be between 0 and 1" {:kind :invalid-cli})))
+    (fail! "--threshold must be between 0 and 1" {:kind :invalid-cli}))
+  (when-not (< 0 wall-threshold 1)
+    (fail! "--wall-threshold must be between 0 and 1" {:kind :invalid-cli})))
 
 (defn parse-cli [argv]
   (let [options (cli/parse-opts argv {:spec cli-spec :restrict true})]
@@ -78,9 +108,6 @@
   {:median (median values) :min (apply min values) :max (apply max values) :samples (count values)})
 
 (defn classify-ratios
-  "Classifies paired variant/reference ratios from interleaved rounds. A change
-  counts only when the median moves past the threshold and at least four in
-  five rounds agree on its direction, so one noisy round cannot flip it."
   [ratios threshold]
   (let [n (count ratios)
         agreeing (- n (quot n 5))
@@ -96,11 +123,9 @@
 (defn command-text-arg [value]
   (let [text (str value)]
     (if (re-matches safe-arg-pattern text) text (json/generate-string text))))
-(defn benchmark-command-text
-  "Renders the command through `env`. With `clean?` it starts from an empty
-  environment, so no variable from the caller's shell (an agent's data-dir
-  override, for one) can point a fixture run at real logs."
+(defn benchmark-argv
   [{:keys [vars clean?]} argv]
-  (->> (concat ["env"] (when clean? ["-i"]) (map (fn [[k v]] (str k "=" v)) vars) argv)
-       (map command-text-arg)
-       (str/join " ")))
+  (vec (concat ["env"] (when clean? ["-i"]) (map (fn [[k v]] (str k "=" v)) vars) argv)))
+(defn benchmark-command-text
+  [env argv]
+  (str/join " " (map command-text-arg (benchmark-argv env argv))))

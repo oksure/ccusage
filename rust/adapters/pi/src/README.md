@@ -14,6 +14,7 @@ ccusage pi monthly
 ccusage pi session
 ccusage pi daily --json
 ccusage pi daily --pi-path /path/to/sessions
+ccusage pi daily --pi-agent-dir ~/.pi/agent
 ```
 
 Cost rules: `--mode display` uses the `usage.cost.total` value from the session.
@@ -21,6 +22,15 @@ In the default `auto` mode, an explicit `pricingOverrides` entry for the
 prefixed or bare model name recalculates cost from tokens, even when the session
 contains a display cost of zero. Without an override, Auto keeps a valid stored
 cost and calculates from tokens only when that cost is missing or invalid.
+
+The default store is named `pi` and follows the same parsing and pricing rules
+as configured stores. `PI_AGENT_DIR`, `--pi-path`, `pi.defaults.piPath`, and
+`pi.stores[].path` name store roots directly, even when a root contains a
+project directory called `sessions`. `--pi-agent-dir` and
+`pi.defaults.piAgentDir` name Pi agent directories, whose store root is their
+`sessions` child. Project names use the
+first directory beneath the store root; files directly in the root have project
+`unknown`.
 
 Forked session files may replay the usage history of their parent. For Pi's
 tree-format sessions, the parent candidate follows the root-to-leaf path ending
@@ -34,6 +44,10 @@ fallback, and the effective billed cost in Display or Auto mode. The first
 mismatch and all later records remain in the child session. Missing, malformed,
 self-referential, or cyclic lineage is left unchanged so usage is not discarded
 speculatively.
+
+With `--since`, a session file last changed more than a day before the since
+date has only its header read. That keeps the lineage valid, so a recent
+grandchild still drops the usage it replays from its recent parent.
 
 pi-subagents writes derived debug transcripts under `subagent-artifacts/`
 directories inside the sessions tree. Those transcripts duplicate calls already

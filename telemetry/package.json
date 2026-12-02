@@ -1,0 +1,27 @@
+{
+	"name": "@ccusage/telemetry",
+	"version": "0.0.0",
+	"private": true,
+	"description": "Cloudflare Worker that collects the anonymous ccusage daily usage ping",
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"deploy": "void deploy --platform cloudflare",
+		"dev": "vite dev",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@cloudflare/workers-types": "catalog:telemetry",
+		"@hono/zod-validator": "catalog:telemetry",
+		"@tanstack/charts": "catalog:telemetry",
+		"@types/node": "catalog:types",
+		"@void/svelte": "catalog:telemetry",
+		"hono": "catalog:telemetry",
+		"json-schema-to-ts": "catalog:telemetry",
+		"svelte": "catalog:telemetry",
+		"vite": "catalog:telemetry",
+		"vitest": "catalog:telemetry",
+		"void": "catalog:telemetry",
+		"zod": "catalog:telemetry"
+	}
+}

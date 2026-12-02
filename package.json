@@ -1,10 +1,11 @@
 {
 	"name": "ccusage-monorepo",
-	"version": "20.0.51",
+	"version": "20.1.2",
 	"private": true,
 	"workspaces": [
 		"apps/*",
 		"docs",
+		"telemetry",
 		"packages/*"
 	],
 	"type": "module",
@@ -12,5 +13,5 @@
 		"preinstall": "npx only-allow pnpm"
 	},
 	"dependencies": {},
-	"packageManager": "pnpm@12.20.0"
+	"packageManager": "pnpm@12.9.0"
 }

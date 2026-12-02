@@ -20,6 +20,8 @@ ccusage claude session
 
 Most users can start with unified reports such as `ccusage daily`. Add the `claude` namespace only when you want to focus the same report shape on Claude Code usage or pass Claude-specific options.
 
+Use `--project <name>` with Claude daily, weekly, monthly, session, or blocks reports to override the configured project.
+
 ## Data Source
 
 ccusage reads Claude Code project logs from the standard Claude data directories:
@@ -54,10 +56,10 @@ Claude Code exposes additional local data that enables features beyond the share
 
 ## Environment Variables
 
-| Variable            | Description                                  |
-| ------------------- | -------------------------------------------- |
-| `CLAUDE_CONFIG_DIR` | Override the root Claude Code data directory |
-| `LOG_LEVEL`         | Adjust verbosity (0 silent ... 5 trace)      |
+| Variable            | Description                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CONFIG_DIR` | Override the root Claude Code data directory                                                                  |
+| `LOG_LEVEL`         | `0` hides aggregated warnings, progress, and table titles ([details](/guide/environment-variables#log-level)) |
 
 ### Custom Claude Code Paths
 

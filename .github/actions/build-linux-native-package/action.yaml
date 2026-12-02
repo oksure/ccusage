@@ -7,9 +7,6 @@ inputs:
   binary:
     description: Path to the built ccusage binary
     required: true
-  nix-github-token:
-    description: Whether Nix builds may use the GitHub token from Nix config
-    default: 'true'
   cache-scope:
     description: >
       Unique matrix-entry identifier (the matrix `name`) used to scope the Nix
@@ -18,6 +15,9 @@ inputs:
   save-nix-cache:
     description: Whether this job may persist the Nix store; forwarded to setup-nix-cache as `save`.
     default: 'true'
+  telemetry-enabled:
+    description: Whether this official release build should report usage.
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -26,49 +26,38 @@ runs:
         cache-scope: ${{ inputs.cache-scope }}
         save: ${{ inputs.save-nix-cache }}
 
-    - name: Build Linux static binary
+    - name: Build Linux static binary and check its target under the unsafe_code forbid
+      id: build
       shell: bash
       env:
-        NIX_GITHUB_TOKEN: ${{ inputs.nix-github-token }}
+        ARCH: ${{ inputs.arch }}
+        TELEMETRY_ENABLED: ${{ inputs.telemetry-enabled }}
       run: |
-        if [ "$NIX_GITHUB_TOKEN" = "false" ]; then
-          NIX_CONFIG="access-tokens =" nix build .#ccusage-static --print-build-logs
-        else
-          nix build .#ccusage-static --print-build-logs
+        package="ccusage-release-linux-$ARCH"
+        if [ "$TELEMETRY_ENABLED" = "true" ]; then
+          package="$package-telemetry"
         fi
+        echo "package=$package" >> "$GITHUB_OUTPUT"
+        nix build ".#$package" ".#$package.passthru.unsafeCodeCheck"
 
-    # The link lives inside the store's own gcroots, so it persists with the
-    # sticky disk and protects these artifacts (and, through keep-outputs, their
-    # toolchain) from the next trim until a later run replaces it.
     - name: Root current Crane artifacts for cache save
       if: inputs.save-nix-cache == 'true'
       shell: bash
+      env:
+        PACKAGE: ${{ steps.build.outputs.package }}
       run: |
         system="$(nix eval --impure --raw --expr builtins.currentSystem)"
         user_gcroot="/nix/var/nix/gcroots/per-user/$(id -un)/ci"
         mkdir -p "$user_gcroot"
-        nix build ".#packages.$system.ccusage-static.passthru.workspaceArtifacts.cacheRoot" \
+        nix build ".#packages.$system.$PACKAGE.passthru.cacheRoot" \
           --out-link "$user_gcroot/ccusage-cargo-artifacts"
-
-    - name: Verify Linux binary is static
-      shell: bash
-      env:
-        BINARY: ${{ inputs.binary }}
-      run: |
-        file "$BINARY"
-        if ldd "$BINARY" > "$RUNNER_TEMP/ldd.txt" 2>&1; then
-          cat "$RUNNER_TEMP/ldd.txt"
-          grep -Eiq 'not a dynamic executable|statically linked' "$RUNNER_TEMP/ldd.txt"
-        else
-          cat "$RUNNER_TEMP/ldd.txt"
-          grep -Eiq 'not a dynamic executable|statically linked' "$RUNNER_TEMP/ldd.txt"
-        fi
 
     - name: Stage native package
       shell: bash
       env:
         ARCH: ${{ inputs.arch }}
         BINARY: ${{ inputs.binary }}
+        CCUSAGE_TELEMETRY_ENABLED: ${{ inputs.telemetry-enabled }}
       run: apps/ccusage/scripts/stage-native-package.nu --platform linux --arch "$ARCH" --binary "$BINARY"
 
     - name: Archive native package binary

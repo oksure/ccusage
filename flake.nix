@@ -3,12 +3,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    pnpm-nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
-    # Tirith 0.4 rejects existing shell and Nushell workflow bodies as incomplete.
-    # Keep the last working scanner independent of routine nixpkgs updates.
+    # NOTE(2026-11-17): Tirith 0.4.2 rejects valid workflow bodies as incomplete (sheeki03/tirith#260). Keep the working pin until the workflow scan passes.
     tirith-nixpkgs.url = "github:NixOS/nixpkgs/91cc1fdf6831e29b6c98768e721a72241f3d0797";
     bun2nix = {
-      # Released bun2nix rejects the lockfile format written by current Bun.
       url = "github:nix-community/bun2nix/0456acb1b7394fc14c414b056aa889df5124943a";
       inputs.nixpkgs.follows = "nixpkgs";
     };
@@ -22,10 +19,8 @@
       url = "github:cachix/git-hooks.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Only the pricing JSON is needed; a file input avoids unpacking the 2.7 GB
-    # repository. The commit lives in the URL, so update-litellm-lock.nu rewrites it.
     litellm = {
-      url = "file+https://raw.githubusercontent.com/BerriAI/litellm/9a1e3bde9453f9b1316790fc51e6c098d9447d7b/model_prices_and_context_window.json";
+      url = "file+https://raw.githubusercontent.com/BerriAI/litellm/0e6111892df8fe876823695afba87bdac5ec0bd9/model_prices_and_context_window.json";
       flake = false;
     };
     models-dev = {
@@ -54,6 +49,7 @@
       imports = [
         inputs.treefmt-nix.flakeModule
         inputs.git-hooks.flakeModule
+        ./nix/system.nix
         ./nix/agent-skills.nix
         ./nix/treefmt.nix
         ./nix/git-hooks.nix
@@ -61,7 +57,7 @@
         ./nix/pnpm.nix
         ./nix/tirith.nix
         ./nix/static-package.nix
-        ./nix/darwin-x64-package.nix
+        ./nix/darwin-package.nix
         ./nix/tests.nix
         ./nix/checks.nix
         ./nix/dev-shell.nix

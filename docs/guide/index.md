@@ -100,7 +100,7 @@ For OpenCode, `${XDG_DATA_HOME:-$HOME/.local/share}/opencode` is the default-pat
 The tool automatically detects available data and aggregates all supported coding CLIs by default.
 Source-specific environment variables that support multiple roots can contain comma-separated directories, which lets unified reports combine current profiles and archives.
 
-Some coding agents have been investigated but are not supported because their local files do not contain reliable token usage. See [Source Support Q&A](/guide/source-support-qa) for the current notes on legacy Grok CLI SQLite data and Devin CLI.
+Some coding agents have been investigated but are not supported because their local files do not contain reliable token usage. See [Source Support Q&A](/guide/source-support-qa) for the requirements and unsupported sources.
 
 ## Report Shape
 
@@ -144,9 +144,9 @@ For Claude Code-specific setup and features, start from the [Claude Code data so
 
 ## Privacy & Security
 
-- **100% Local** - All analysis happens on your machine
-- **No Data Transmission** - Your usage data never leaves your computer
-- **Read-Only** - ccusage only reads files, never modifies them
+- **Local Analysis** - Your agent logs, prompts and costs are analyzed on your machine and are never sent
+- **Minimal Usage Statistics** - Official releases send an opt-out daily usage ping, after a first-run notice or, for statusline commands, without one. See [Telemetry](./telemetry.md) for the payload, public dashboard and opt-out controls
+- **Read-Only Logs** - ccusage never modifies your agent logs
 - **Open Source** - Full transparency in how your data is processed
 
 ## Limitations
@@ -156,7 +156,7 @@ For Claude Code-specific setup and features, start from the [Claude Code data so
 - **Local Files Only** - Only analyzes data from your current machine
 - **Language Model Tokens** - API calls for tools like Web Search are not included
 - **Estimate Accuracy** - Costs are estimates and may not reflect actual billing
-  :::
+:::
 
 ## Acknowledgments
 
