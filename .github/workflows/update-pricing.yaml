@@ -20,9 +20,7 @@ defaults:
 jobs:
   update-pricing:
     name: ${{ matrix.name }}
-    # The oksure fork takes pricing snapshots from upstream merges: its own
-    # pushes would conflict with upstream's daily lock updates, and it has no
-    # Blacksmith runner, so the job would only queue until cancelled.
+    # NOTE(2026-11-21): Use upstream pricing snapshots to avoid lockfile conflicts. Skip this job on the fork, which has no Blacksmith runner.
     if: >-
       github.repository != 'oksure/ccusage' && (
         github.event_name != 'push' ||

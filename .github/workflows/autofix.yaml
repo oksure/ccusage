@@ -17,7 +17,7 @@ defaults:
 
 jobs:
   autofix:
-    # The oksure fork has no Blacksmith runner; the job would only queue.
+    # NOTE(2026-11-21): The oksure fork has no Blacksmith runner. Skip this job so it does not sit in the queue.
     if: github.repository != 'oksure/ccusage'
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 20
