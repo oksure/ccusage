@@ -223,9 +223,11 @@ fn compressed_interruption(failure: ReadFailure) -> Interruption {
     }
 }
 
-const EVENT_MARKERS: [&[u8]; 6] = [
+const ORCHESTRATOR_PROVIDER: &str = "orchestrator";
+const EVENT_MARKERS: [&[u8]; 7] = [
     b"request/header",
     b"request/context",
+    b"plugin:orchestrator/routed",
     b"session/end-seed",
     b"assistant/message",
     b"assistant/attempt",
@@ -249,6 +251,7 @@ struct SessionFold {
     header: Header,
     awaiting_seed_end: bool,
     route: Route,
+    orchestrator_route: Option<Route>,
     entries: Vec<DshUsageEntry>,
     undated: Vec<u32>,
 }
@@ -284,6 +287,7 @@ impl SessionFold {
         let number = line.number();
         let Self {
             route,
+            orchestrator_route,
             entries,
             undated,
             awaiting_seed_end,
@@ -296,11 +300,26 @@ impl SessionFold {
             Some("request/header") => {
                 if let Some(config) = data.header.and_then(|header| header.config) {
                     update_route(route, config.provider, config.model);
+                    if route.provider.as_deref() != Some(ORCHESTRATOR_PROVIDER) {
+                        *orchestrator_route = None;
+                    }
                 }
                 return;
             }
             Some("request/context") => {
                 update_route(route, data.provider, data.model);
+                if route.provider.as_deref() != Some(ORCHESTRATOR_PROVIDER) {
+                    *orchestrator_route = None;
+                }
+                return;
+            }
+            Some("plugin:orchestrator/routed") => {
+                if data.provider.is_some() || data.model.is_some() {
+                    *orchestrator_route = Some(Route {
+                        provider: data.provider,
+                        model: data.model,
+                    });
+                }
                 return;
             }
             // NOTE(2026-11-16, #2112): A DeepSeek Harness fork can carry more than one inherited marker from its ancestry. Only usage after the last marker belongs to the current session.
@@ -312,11 +331,26 @@ impl SessionFold {
                 }
                 return;
             }
-            Some("assistant/message" | "assistant/attempt") => data
-                .settled_usage()
-                .map(|usage| (usage, route.provider.clone(), route.model.clone())),
+            Some("assistant/message" | "assistant/attempt") => {
+                let effective = if route.provider.as_deref() == Some(ORCHESTRATOR_PROVIDER) {
+                    orchestrator_route.as_ref().unwrap_or(route)
+                } else {
+                    route
+                };
+                data.settled_usage()
+                    .map(|usage| (usage, effective.provider.clone(), effective.model.clone()))
+            }
             Some("compaction/summary") => {
-                data.usage.map(|usage| (usage, data.provider, data.model))
+                let (provider, model) = if data.provider.as_deref() == Some(ORCHESTRATOR_PROVIDER) {
+                    if let Some(routed) = orchestrator_route.as_ref() {
+                        (routed.provider.clone(), routed.model.clone())
+                    } else {
+                        (data.provider, data.model)
+                    }
+                } else {
+                    (data.provider, data.model)
+                };
+                data.usage.map(|usage| (usage, provider, model))
             }
             _ => None,
         };
@@ -924,6 +958,54 @@ mod tests {
                 "{provider}: peak {peak} should be twice off-peak {off_peak}"
             );
         }
+    }
+
+    #[test]
+    fn attributes_orchestrator_steps_and_compaction_to_routed_target_and_resets_on_switch() {
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"orch-sid","createdAt":1}"#,
+            r#"{"type":"request/header","seq":1,"time":2,"data":{"header":{"config":{"provider":"orchestrator","model":"astra-luna"}}}}"#,
+            r#"{"type":"plugin:orchestrator/routed","seq":2,"time":3,"ignorable":true,"data":{"preset":"astra-luna","phase":"plan","provider":"openai-personal","model":"gpt-6.2-astra","reasoningEffort":"high"}}"#,
+            r#"{"type":"assistant/message","seq":3,"time":4,"data":{"usage":{"inputTokens":100,"outputTokens":20}}}"#,
+            r#"{"type":"plugin:orchestrator/routed","seq":4,"time":5,"ignorable":true,"data":{"preset":"astra-luna","phase":"execute","provider":"openai-personal","model":"gpt-6-luna","reasoningEffort":"max"}}"#,
+            r#"{"type":"assistant/message","seq":5,"time":6,"data":{"usage":{"inputTokens":200,"outputTokens":40}}}"#,
+            r#"{"type":"compaction/summary","seq":6,"time":7,"data":{"provider":"orchestrator","model":"astra-luna","usage":{"inputTokens":50,"outputTokens":10}}}"#,
+            r#"{"type":"plugin:orchestrator/routed","seq":7,"time":8,"ignorable":true,"data":{"preset":"astra-luna","phase":"plan","provider":"openai-personal","model":"gpt-6.2-astra"}}"#,
+            r#"{"type":"assistant/attempt","seq":8,"time":9,"data":{"stream":[{"type":"chunk","chunk":{"type":"usage","usage":{"inputTokens":30,"outputTokens":5}}}]}}"#,
+            r#"{"type":"request/header","seq":9,"time":10,"data":{"header":{"config":{"provider":"neuralwatt","model":"deepseek-v4.1-flash"}}}}"#,
+            r#"{"type":"assistant/message","seq":10,"time":11,"data":{"usage":{"inputTokens":70,"outputTokens":7}}}"#,
+        ]));
+
+        let attributed: Vec<_> = entries
+            .iter()
+            .map(|e| (e.seq, e.provider.as_deref(), e.model.as_str()))
+            .collect();
+        assert_eq!(
+            attributed,
+            [
+                (Some(3), Some("openai-personal"), "gpt-6.2-astra"),
+                (Some(5), Some("openai-personal"), "gpt-6-luna"),
+                (Some(6), Some("openai-personal"), "gpt-6-luna"),
+                (Some(8), Some("openai-personal"), "gpt-6.2-astra"),
+                (Some(10), Some("neuralwatt"), "deepseek-v4.1-flash"),
+            ]
+        );
+    }
+
+    #[test]
+    fn falls_back_to_orchestrator_preset_when_no_routed_record_precedes_usage() {
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"orch-fallback","createdAt":1}"#,
+            r#"{"type":"request/header","seq":1,"time":2,"data":{"header":{"config":{"provider":"orchestrator","model":"sol-luna"}}}}"#,
+            r#"{"type":"assistant/message","seq":2,"time":3,"data":{"usage":{"inputTokens":15,"outputTokens":3}}}"#,
+            r#"{"type":"compaction/summary","seq":3,"time":4,"data":{"provider":"orchestrator","model":"sol-luna","usage":{"inputTokens":5,"outputTokens":1}}}"#,
+        ]));
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].provider.as_deref(), Some("orchestrator"));
+        assert_eq!(entries[0].model, "sol-luna");
+        assert_eq!(entries[1].provider.as_deref(), Some("orchestrator"));
+        assert_eq!(entries[1].model, "sol-luna");
     }
 }
 
