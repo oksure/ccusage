@@ -1,6 +1,13 @@
 {
   description = "Usage analysis tool for Claude Code";
 
+  nixConfig = {
+    extra-substituters = [ "https://ryoppippi.cachix.org" ];
+    extra-trusted-public-keys = [
+      "ryoppippi.cachix.org-1:b2LbtWNvJeL/qb1B6TYOMK+apaCps4SCbzlPRfSQIms="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     # NOTE(2026-11-17): Tirith 0.4.2 rejects valid workflow bodies as incomplete (sheeki03/tirith#260). Keep the working pin until the workflow scan passes.
@@ -15,12 +22,10 @@
       url = "github:Kyure-A/agent-skills-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    git-hooks = {
-      url = "github:cachix/git-hooks.nix";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    # NOTE(2026-12-03): Keep repo-hooks on its own nixpkgs. Its hk then matches the build on ryoppippi.cachix.org instead of compiling locally.
+    repo-hooks.url = "github:x-ryoppippi/repo-hooks.nix";
     litellm = {
-      url = "file+https://raw.githubusercontent.com/BerriAI/litellm/d8c2482e14bcb2f270365ab259dde73c8afc280d/model_prices_and_context_window.json";
+      url = "file+https://raw.githubusercontent.com/BerriAI/litellm/3ce433212342ba94db3e23c867abf98115f9d9d7/model_prices_and_context_window.json";
       flake = false;
     };
     models-dev = {
@@ -48,11 +53,11 @@
 
       imports = [
         inputs.treefmt-nix.flakeModule
-        inputs.git-hooks.flakeModule
+        inputs.repo-hooks.flakeModules.default
         ./nix/system.nix
         ./nix/agent-skills.nix
         ./nix/treefmt.nix
-        ./nix/git-hooks.nix
+        ./nix/repo-hooks.nix
         ./nix/packages.nix
         ./nix/pnpm.nix
         ./nix/tirith.nix

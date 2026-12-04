@@ -59,22 +59,6 @@
         "type": "github"
       }
     },
-    "flake-compat": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1767039857,
-        "narHash": "sha256-vNpUSpF5Nuw8xvDLj2KCwwksIbjua2LZCqhV1LNRDns=",
-        "owner": "NixOS",
-        "repo": "flake-compat",
-        "rev": "5edf11c44bc78a0d334f6334cdaf7d60d732daab",
-        "type": "github"
-      },
-      "original": {
-        "owner": "NixOS",
-        "repo": "flake-compat",
-        "type": "github"
-      }
-    },
     "flake-parts": {
       "inputs": {
         "nixpkgs-lib": [
@@ -114,47 +98,42 @@
         "type": "github"
       }
     },
-    "git-hooks": {
-      "inputs": {
-        "flake-compat": "flake-compat",
-        "nixpkgs": [
-          "nixpkgs"
-        ]
-      },
+    "hk": {
+      "flake": false,
       "locked": {
-        "lastModified": 1795742716,
-        "narHash": "sha256-ddfB/7u6gJk6VjxNOZit/MZssPhnFzC8BI5lfp6TuIk=",
-        "owner": "cachix",
-        "repo": "git-hooks.nix",
-        "rev": "26f3f17f0d64137a569aa30ad953a59ab6662be2",
+        "lastModified": 1796310480,
+        "narHash": "sha256-KWrqYynolO7cvvqllx7fghaeuw/FdN1sfQBlAYX1e08=",
+        "owner": "jdx",
+        "repo": "hk",
+        "rev": "79931d1a72a0e20529e3dd1ab0c7979b6b41d0bc",
         "type": "github"
       },
       "original": {
-        "owner": "cachix",
-        "repo": "git-hooks.nix",
+        "owner": "jdx",
+        "repo": "hk",
         "type": "github"
       }
     },
     "litellm": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-gPshMpCkCCwtn5wnF2Obp7YstYjz2D5b40TP6QA+Woc=",
+        "narHash": "sha256-LejJUTVHxLdmZRV4OP+AT8abSN9ZX+RBknIGvb8rTX8=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/d8c2482e14bcb2f270365ab259dde73c8afc280d/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/3ce433212342ba94db3e23c867abf98115f9d9d7/model_prices_and_context_window.json"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/d8c2482e14bcb2f270365ab259dde73c8afc280d/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/3ce433212342ba94db3e23c867abf98115f9d9d7/model_prices_and_context_window.json"
       }
     },
     "models-dev": {
       "flake": false,
       "locked": {
-        "lastModified": 1796280559,
-        "narHash": "sha256-zeC3kZujBJKQ8ZuZhD5kFYHIH9754kYk1i2wdyudTdM=",
+        "lastModified": 1796405822,
+        "narHash": "sha256-ShBHklc2tw+tKaTJ+mWe6lLHhJlusCOqx1dJtNqwmY0=",
         "owner": "anomalyco",
         "repo": "models.dev",
-        "rev": "cc51c03d402a0c1eede92e45ac743328b2f0993f",
+        "rev": "0500224f06937ccd5260f4263c6bf2ef2e1f75ee",
         "type": "github"
       },
       "original": {
@@ -194,16 +173,51 @@
         "type": "github"
       }
     },
+    "nixpkgs_2": {
+      "locked": {
+        "lastModified": 1796087880,
+        "narHash": "sha256-P2MPChVGraSc3Lt8RCUpTwu07reSinLxqmVV/rzq2io=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "c555305170f8bdcc9d420912c04cdf3d6d61d08c",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "repo-hooks": {
+      "inputs": {
+        "hk": "hk",
+        "nixpkgs": "nixpkgs_2"
+      },
+      "locked": {
+        "lastModified": 1796402367,
+        "narHash": "sha256-rqWAm89l+zjjXWaSN6ayzzutTR0FapVOvdLoMSIo5+k=",
+        "owner": "x-ryoppippi",
+        "repo": "repo-hooks.nix",
+        "rev": "86415951316949aa0ae1c604314d41791b14a733",
+        "type": "github"
+      },
+      "original": {
+        "owner": "x-ryoppippi",
+        "repo": "repo-hooks.nix",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "agent-skills": "agent-skills",
         "bun2nix": "bun2nix",
         "crane": "crane",
         "flake-parts": "flake-parts_2",
-        "git-hooks": "git-hooks",
         "litellm": "litellm",
         "models-dev": "models-dev",
         "nixpkgs": "nixpkgs",
+        "repo-hooks": "repo-hooks",
         "rust-overlay": "rust-overlay",
         "tirith-nixpkgs": "tirith-nixpkgs",
         "treefmt-nix": "treefmt-nix_2"
