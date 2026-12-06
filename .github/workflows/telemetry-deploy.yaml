@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   deploy:
-    # This workflow deploys the upstream production Worker, not a fork instance.
+    # NOTE(2026-12-07): The telemetry Worker is shared infrastructure. Deploy it only from upstream.
     if: github.repository == 'ccusage/ccusage' && github.ref == 'refs/heads/main'
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 20
