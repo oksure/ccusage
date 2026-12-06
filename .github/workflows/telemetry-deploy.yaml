@@ -28,7 +28,8 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.ref == 'refs/heads/main'
+    # This workflow deploys the upstream production Worker, not a fork instance.
+    if: github.repository == 'ccusage/ccusage' && github.ref == 'refs/heads/main'
     runs-on: blacksmith-32vcpu-ubuntu-2404
     timeout-minutes: 20
     permissions:
