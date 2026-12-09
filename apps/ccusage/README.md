@@ -23,22 +23,21 @@
 
 > Analyze coding (agent) CLI token usage and costs from local data.
 
-## Major Sponsors
+## Sponsors
 
 <p align="center">
-    <a href="https://coderabbit.link/ryoppippi">
+    <a href="https://github.com/sponsors/ryoppippi">
         <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/coderabbit-logo-dark.svg">
-            <img src="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/coderabbit-logo.svg" alt="CodeRabbit" width="320">
+            <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/x-ryoppippi/.github/main/sponsors/sponsors.dark.svg">
+            <img src="https://raw.githubusercontent.com/x-ryoppippi/.github/main/sponsors/sponsors.svg" alt="Sponsors">
         </picture>
     </a>
-    &nbsp;&nbsp;&nbsp;&nbsp;
-    <a href="https://blacksmith.sh">
-        <picture>
-            <source media="(prefers-color-scheme: dark)" srcset="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/blacksmith-logo-dark.svg">
-            <img src="https://cdn.jsdelivr.net/gh/ccusage/ccusage@main/docs/public/blacksmith-logo.svg" alt="CI powered by Blacksmith" width="320">
-        </picture>
-    </a>
+</p>
+
+<p align="center">
+    <a href="https://coderabbit.link/ryoppippi">CodeRabbit</a> ·
+    <a href="https://blacksmith.sh">Blacksmith</a> ·
+    <a href="https://github.com/sponsors/ryoppippi">Sponsor ryoppippi</a>
 </p>
 
 ## Quick Start
@@ -169,7 +168,7 @@ bunx ccusage monthly --compact  # Compact monthly report
 - 💬 **Session Report**: View usage grouped by conversation sessions
 - 🤖 **Unified CLI Reports**: View Claude Code, Codex, OpenCode, Amp, Droid, Codebuff, Cline, Hermes Agent, pi-agent, Goose, OpenClaw, Kilo, Kimi, Qwen, GitHub Copilot CLI, Gemini CLI, Antigravity, Grok Build CLI, ZCode, and DeepSeek Harness usage from one CLI
 - ⏰ **5-Hour Blocks Report**: Track usage within Claude's billing windows with active block monitoring
-- 🚀 **Statusline Summaries**: Claude Code hook integration (Beta) and a Codex native statusline provider (experimental)
+- 🚀 **Statusline Summaries**: Claude Code hook integration (Beta) and a [Codex native statusline provider](https://ccusage.com/guide/statusline#codex-native-statusline-experimental) for Codex CLI 0.171.0+ (experimental; requires enabling Custom status line)
 - 🤖 **Model Tracking**: See which models are used across supported sources
 - 📊 **Model Breakdown**: View per-model cost breakdown with `--breakdown` flag
 - 📅 **Date Filtering**: Filter reports by date range using `--since` and `--until`
@@ -246,14 +245,6 @@ just update-litellm-pricing
 The scheduled `update pricing` workflow runs the same update and validation, then opens a PR when the pricing snapshot changes.
 
 </details>
-
-## GitHub Sponsors
-
-<p align="center">
-    <a href="https://github.com/sponsors/ryoppippi">
-        <img src="https://sponsors.ryoppippi.com/sponsors.png" alt="Sponsors">
-    </a>
-</p>
 
 ## Star History
 

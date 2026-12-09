@@ -7,7 +7,7 @@
 	"automerge": true,
 	"platformAutomerge": false,
 	"branchConcurrentLimit": 0,
-	"dependencyDashboard": false,
+	"dependencyDashboard": { "enabled": false },
 	"gitIgnoredAuthors": ["114827586+autofix-ci[bot]@users.noreply.github.com"],
 	"labels": ["dependencies", "renovate"],
 	"lockFileMaintenance": {
@@ -45,7 +45,7 @@
 			"allowedVersions": "<0.9.0"
 		},
 		{
-			"description": "A Rust toolchain bump needs a matching cargo-hawk archive and rust-overlay revision.",
+			"description": "A nightly toolchain bump needs a rust-overlay revision that already carries it.",
 			"matchManagers": ["rust-toolchain"],
 			"matchDepTypes": ["toolchain"],
 			"enabled": false

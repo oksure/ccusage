@@ -1,11 +1,61 @@
 ---
 source: crates/ccusage/tests/golden/mod.rs
+assertion_line: 330
 description: COLUMNS=200 ccusage codex session --offline --json --since 20251231 --until 20260101
 ---
 exit: 0
 --- stdout ---
 {
   "sessions": [
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 6000,
+      "costUSD": 0.01231875,
+      "directory": "2025/12/31",
+      "inputTokens": 3100,
+      "lastActivity": "2026-01-01T01:05:00.000Z",
+      "models": {
+        "gpt-5": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 1500,
+          "inputTokens": 500,
+          "isFallback": false,
+          "outputTokens": 200,
+          "reasoningOutputTokens": 50,
+          "totalTokens": 2200
+        },
+        "gpt-5-codex": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 4500,
+          "inputTokens": 2600,
+          "isFallback": true,
+          "outputTokens": 710,
+          "reasoningOutputTokens": 0,
+          "tierBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 4000,
+              "inputTokens": 1000,
+              "outputTokens": 500,
+              "tier": "fast"
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 500,
+              "inputTokens": 1600,
+              "outputTokens": 210,
+              "tier": "unknown"
+            }
+          ],
+          "totalTokens": 7810
+        }
+      },
+      "outputTokens": 910,
+      "reasoningOutputTokens": 50,
+      "sessionFile": "rollout-2025-12-31T16-00-00-22222222-2222-4222-8222-222222222222",
+      "sessionId": "2025/12/31/rollout-2025-12-31T16-00-00-22222222-2222-4222-8222-222222222222",
+      "totalTokens": 10010
+    },
     {
       "cacheCreationTokens": 0,
       "cacheReadTokens": 500,
@@ -31,6 +81,22 @@ exit: 0
           "isFallback": false,
           "outputTokens": 150,
           "reasoningOutputTokens": 10,
+          "tierBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 100,
+              "inputTokens": 400,
+              "outputTokens": 50,
+              "tier": "fast"
+            },
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 400,
+              "inputTokens": 600,
+              "outputTokens": 100,
+              "tier": "unknown"
+            }
+          ],
           "totalTokens": 1650
         }
       },
@@ -65,159 +131,6 @@ exit: 0
       "totalTokens": 1980
     },
     {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 30,
-      "costUSD": 0.00012937500000000001,
-      "directory": "2025/12/31",
-      "inputTokens": 100,
-      "lastActivity": "2025-12-31T12:01:00.000Z",
-      "models": {
-        "gpt-5": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 30,
-          "inputTokens": 100,
-          "isFallback": false,
-          "outputTokens": 13,
-          "reasoningOutputTokens": 0,
-          "totalTokens": 143
-        }
-      },
-      "outputTokens": 13,
-      "reasoningOutputTokens": 0,
-      "sessionFile": "rollout-2025-12-31T12-00-00-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      "sessionId": "2025/12/31/rollout-2025-12-31T12-00-00-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-      "totalTokens": 143
-    },
-    {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 6000,
-      "costUSD": 0.01231875,
-      "directory": "2025/12/31",
-      "inputTokens": 3100,
-      "lastActivity": "2026-01-01T01:05:00.000Z",
-      "models": {
-        "gpt-5": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 1500,
-          "inputTokens": 500,
-          "isFallback": false,
-          "outputTokens": 200,
-          "reasoningOutputTokens": 50,
-          "totalTokens": 2200
-        },
-        "gpt-5-codex": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 4500,
-          "inputTokens": 2600,
-          "isFallback": true,
-          "outputTokens": 710,
-          "reasoningOutputTokens": 0,
-          "totalTokens": 7810
-        }
-      },
-      "outputTokens": 910,
-      "reasoningOutputTokens": 50,
-      "sessionFile": "rollout-2025-12-31T16-00-00-22222222-2222-4222-8222-222222222222",
-      "sessionId": "2025/12/31/rollout-2025-12-31T16-00-00-22222222-2222-4222-8222-222222222222",
-      "totalTokens": 10010
-    },
-    {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 1220,
-      "costUSD": 0.0024975,
-      "directory": "2026/01/01",
-      "inputTokens": 500,
-      "lastActivity": "2026-01-01T02:11:00.000Z",
-      "models": {
-        "gpt-5-codex": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 1220,
-          "inputTokens": 500,
-          "isFallback": true,
-          "outputTokens": 172,
-          "reasoningOutputTokens": 0,
-          "totalTokens": 1892
-        }
-      },
-      "outputTokens": 172,
-      "reasoningOutputTokens": 0,
-      "sessionFile": "rollout-2026-01-01T02-00-00-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-      "sessionId": "2026/01/01/rollout-2026-01-01T02-00-00-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-      "totalTokens": 1892
-    },
-    {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 10,
-      "costUSD": 0.00046125,
-      "directory": "2026/01/01",
-      "inputTokens": 200,
-      "lastActivity": "2026-01-01T14:00:00.000+09:00",
-      "models": {
-        "gpt-5": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 10,
-          "inputTokens": 200,
-          "isFallback": false,
-          "outputTokens": 21,
-          "reasoningOutputTokens": 0,
-          "totalTokens": 231
-        }
-      },
-      "outputTokens": 21,
-      "reasoningOutputTokens": 0,
-      "sessionFile": "rollout-2026-01-01T05-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      "sessionId": "2026/01/01/rollout-2026-01-01T05-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-      "totalTokens": 231
-    },
-    {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 100,
-      "costUSD": 0.0010125,
-      "directory": "2026/01/01",
-      "inputTokens": 400,
-      "lastActivity": "2026-01-01T12:05:00.500Z",
-      "models": {
-        "gpt-5-codex": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 100,
-          "inputTokens": 400,
-          "isFallback": false,
-          "outputTokens": 50,
-          "reasoningOutputTokens": 0,
-          "totalTokens": 550
-        }
-      },
-      "outputTokens": 50,
-      "reasoningOutputTokens": 0,
-      "sessionFile": "rollout-2026-01-01T12-05-00-44444444-4444-4444-8444-444444444444",
-      "sessionId": "2026/01/01/rollout-2026-01-01T12-05-00-44444444-4444-4444-8444-444444444444",
-      "totalTokens": 550
-    },
-    {
-      "cacheCreationTokens": 0,
-      "cacheReadTokens": 150,
-      "costUSD": 0.0015187500000000001,
-      "directory": "2026/01/01",
-      "inputTokens": 600,
-      "lastActivity": "2026-01-01T12:06:00.000Z",
-      "models": {
-        "gpt-5-codex": {
-          "cacheCreationTokens": 0,
-          "cacheReadTokens": 150,
-          "inputTokens": 600,
-          "isFallback": false,
-          "outputTokens": 75,
-          "reasoningOutputTokens": 5,
-          "totalTokens": 825
-        }
-      },
-      "outputTokens": 75,
-      "reasoningOutputTokens": 5,
-      "sessionFile": "rollout-2026-01-01T12-05-00-ffffffff-ffff-4fff-8fff-ffffffffffff",
-      "sessionId": "2026/01/01/rollout-2026-01-01T12-05-00-ffffffff-ffff-4fff-8fff-ffffffffffff",
-      "totalTokens": 825
-    },
-    {
       "cacheCreationTokens": 300,
       "cacheReadTokens": 540,
       "costUSD": 0.00324675,
@@ -249,12 +162,159 @@ exit: 0
       "sessionFile": "headless-run",
       "sessionId": "exec/headless-run",
       "totalTokens": 2244
+    },
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 1220,
+      "costUSD": 0.0024975,
+      "directory": "2026/01/01",
+      "inputTokens": 500,
+      "lastActivity": "2026-01-01T02:11:00.000Z",
+      "models": {
+        "gpt-5-codex": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 1220,
+          "inputTokens": 500,
+          "isFallback": true,
+          "outputTokens": 172,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 1892
+        }
+      },
+      "outputTokens": 172,
+      "reasoningOutputTokens": 0,
+      "sessionFile": "rollout-2026-01-01T02-00-00-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "sessionId": "2026/01/01/rollout-2026-01-01T02-00-00-cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "totalTokens": 1892
+    },
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 150,
+      "costUSD": 0.0015187500000000001,
+      "directory": "2026/01/01",
+      "inputTokens": 600,
+      "lastActivity": "2026-01-01T12:06:00.000Z",
+      "models": {
+        "gpt-5-codex": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 150,
+          "inputTokens": 600,
+          "isFallback": false,
+          "outputTokens": 75,
+          "reasoningOutputTokens": 5,
+          "tierBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 150,
+              "inputTokens": 600,
+              "outputTokens": 75,
+              "tier": "flex"
+            }
+          ],
+          "totalTokens": 825
+        }
+      },
+      "outputTokens": 75,
+      "reasoningOutputTokens": 5,
+      "sessionFile": "rollout-2026-01-01T12-05-00-ffffffff-ffff-4fff-8fff-ffffffffffff",
+      "sessionId": "2026/01/01/rollout-2026-01-01T12-05-00-ffffffff-ffff-4fff-8fff-ffffffffffff",
+      "totalTokens": 825
+    },
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 100,
+      "costUSD": 0.0010125,
+      "directory": "2026/01/01",
+      "inputTokens": 400,
+      "lastActivity": "2026-01-01T12:05:00.500Z",
+      "models": {
+        "gpt-5-codex": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 100,
+          "inputTokens": 400,
+          "isFallback": false,
+          "outputTokens": 50,
+          "reasoningOutputTokens": 0,
+          "tierBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 100,
+              "inputTokens": 400,
+              "outputTokens": 50,
+              "tier": "flex"
+            }
+          ],
+          "totalTokens": 550
+        }
+      },
+      "outputTokens": 50,
+      "reasoningOutputTokens": 0,
+      "sessionFile": "rollout-2026-01-01T12-05-00-44444444-4444-4444-8444-444444444444",
+      "sessionId": "2026/01/01/rollout-2026-01-01T12-05-00-44444444-4444-4444-8444-444444444444",
+      "totalTokens": 550
+    },
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 10,
+      "costUSD": 0.00046125,
+      "directory": "2026/01/01",
+      "inputTokens": 200,
+      "lastActivity": "2026-01-01T14:00:00.000+09:00",
+      "models": {
+        "gpt-5": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 10,
+          "inputTokens": 200,
+          "isFallback": false,
+          "outputTokens": 21,
+          "reasoningOutputTokens": 0,
+          "tierBreakdowns": [
+            {
+              "cacheCreationTokens": 0,
+              "cacheReadTokens": 10,
+              "inputTokens": 200,
+              "outputTokens": 21,
+              "tier": "standard"
+            }
+          ],
+          "totalTokens": 231
+        }
+      },
+      "outputTokens": 21,
+      "reasoningOutputTokens": 0,
+      "sessionFile": "rollout-2026-01-01T05-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "sessionId": "2026/01/01/rollout-2026-01-01T05-00-00-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "totalTokens": 231
+    },
+    {
+      "cacheCreationTokens": 0,
+      "cacheReadTokens": 30,
+      "costUSD": 0.00012937500000000001,
+      "directory": "2025/12/31",
+      "inputTokens": 100,
+      "lastActivity": "2025-12-31T12:01:00.000Z",
+      "models": {
+        "gpt-5": {
+          "cacheCreationTokens": 0,
+          "cacheReadTokens": 30,
+          "inputTokens": 100,
+          "isFallback": false,
+          "outputTokens": 13,
+          "reasoningOutputTokens": 0,
+          "totalTokens": 143
+        }
+      },
+      "outputTokens": 13,
+      "reasoningOutputTokens": 0,
+      "sessionFile": "rollout-2025-12-31T12-00-00-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "sessionId": "2025/12/31/rollout-2025-12-31T12-00-00-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "totalTokens": 143
     }
   ],
   "totals": {
     "cacheCreationTokens": 300,
     "cacheReadTokens": 9250,
-    "costUSD": 0.038784875,
+    "costUSD": 0.038784874999999996,
     "inputTokens": 8500,
     "outputTokens": 1805,
     "reasoningOutputTokens": 94,

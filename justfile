@@ -53,9 +53,9 @@ typecheck:
 [parallel]
 test: rust::test test-node
 
-# Run Node's built-in test runner for TypeScript package and tooling tests
-test-node:
-    TZ=UTC node --test 'apps/ccusage/**/*.test.ts' 'telemetry/**/*.test.ts' 'nix/tools/**/*.test.ts'
+# Run the TypeScript package and tooling tests
+test-node: && telemetry::test
+    TZ=UTC node --test 'apps/ccusage/**/*.test.ts' 'nix/tools/**/*.test.ts'
 
 # Generate real-sized benchmark fixtures for PR performance comparisons; `--size-mib`, `--codex-size-mib`, `--grok-size-mib`, and `--opencode-size-mib` shrink each one
 [positional-arguments]
@@ -91,21 +91,21 @@ fmt:
 
 # Check tracked code comments against the repository comment rule
 comments:
-    nu --no-config-file scripts/comments/check.nu
+    scripts/comments/check.nu
 
 # Run every flake check (treefmt, oxlint, clippy, schema drift, gitleaks)
 check: check-pricing-data check-clippy-config check-workspace-dependency-inheritance check-unsafe-code
     nix flake check
 
 check-clippy-config:
-    nu --no-config-file scripts/check-clippy-config.nu rust
+    scripts/check-clippy-config.nu rust
 
 check-workspace-dependency-inheritance:
-    nu --no-config-file scripts/check-workspace-dependency-inheritance.nu rust
+    scripts/check-workspace-dependency-inheritance.nu rust
 
 # Check every crate but ccusage-zstd with unsafe_code forbidden on the rustc command line
 check-unsafe-code:
-    nu --no-config-file scripts/check-unsafe-code.nu rust/Cargo.toml
+    scripts/check-unsafe-code.nu rust/Cargo.toml
 
 [script('bash')]
 check-pricing-data:
@@ -171,10 +171,20 @@ update-litellm-pricing:
 
 # Regenerate committed models.dev snapshots from the pinned input
 gen-models-dev-pricing:
-    nu scripts/copy-models-dev-snapshots.nu
+    scripts/copy-models-dev-snapshots.nu
 
 # Update the pinned models.dev input, regenerate its pricing snapshot, and validate
 update-models-dev-pricing:
     nix flake update models-dev
     just gen-models-dev-pricing
     just check
+
+# Create or update the live rulesets to match .github/rulesets
+[positional-arguments]
+ruleset-apply *args:
+    scripts/ruleset.nu apply "$@"
+
+# Show how the live rulesets differ from .github/rulesets; fails when they do
+[positional-arguments]
+ruleset-diff *args:
+    scripts/ruleset.nu diff "$@"

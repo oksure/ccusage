@@ -7,11 +7,12 @@ use crate::{
     cli::{AgentReportKind, CostMode},
     json_float,
     speed::CodexSpeedPolicy,
+    sum_costs,
 };
 
 use super::{
     calculate_group_cost, codex_model_estimated, codex_model_missing_pricing,
-    non_cached_input_tokens,
+    non_cached_input_tokens, recorded_tier_breakdowns,
 };
 
 pub(super) fn rows_key(kind: AgentReportKind) -> &'static str {
@@ -37,11 +38,10 @@ pub(super) fn group_json(
     group: &CodexGroup,
     kind: AgentReportKind,
     pricing: Option<&PricingMap>,
-    speed: CodexSpeedPolicy,
     mode: CostMode,
+    cost: f64,
 ) -> Value {
     let pricing = pricing.filter(|_| mode != CostMode::Display);
-    let cost = calculate_group_cost(group, pricing, speed);
     let input_tokens = non_cached_input_tokens(
         group.input_tokens,
         group.cached_input_tokens,
@@ -79,7 +79,7 @@ pub(super) fn group_json(
 }
 
 fn model_usage_json(usage: &CodexModelUsage) -> Value {
-    json!({
+    let mut value = json!({
         "inputTokens": non_cached_input_tokens(
             usage.usage.input_tokens,
             usage.usage.cached_input_tokens,
@@ -91,7 +91,11 @@ fn model_usage_json(usage: &CodexModelUsage) -> Value {
         "reasoningOutputTokens": usage.reasoning_output_tokens,
         "totalTokens": usage.total_tokens,
         "isFallback": usage.is_fallback,
-    })
+    });
+    if let Some(tiers) = recorded_tier_breakdowns(usage) {
+        value["tierBreakdowns"] = json!(tiers);
+    }
+    value
 }
 
 pub(super) fn totals_json<'a>(
@@ -105,7 +109,7 @@ pub(super) fn totals_json<'a>(
     let mut output = 0u64;
     let mut reasoning = 0u64;
     let mut total = 0u64;
-    let mut cost = 0.0;
+    let mut costs = Vec::new();
     for group in groups {
         input = input.saturating_add(non_cached_input_tokens(
             group.input_tokens,
@@ -117,7 +121,7 @@ pub(super) fn totals_json<'a>(
         output = output.saturating_add(group.output_tokens);
         reasoning = reasoning.saturating_add(group.reasoning_output_tokens);
         total = total.saturating_add(group.total_tokens);
-        cost += calculate_group_cost(group, pricing, speed);
+        costs.push(calculate_group_cost(group, pricing, speed));
     }
     json!({
         "inputTokens": input,
@@ -126,6 +130,6 @@ pub(super) fn totals_json<'a>(
         "outputTokens": output,
         "reasoningOutputTokens": reasoning,
         "totalTokens": total,
-        "costUSD": json_float(cost),
+        "costUSD": json_float(sum_costs(costs)),
     })
 }
