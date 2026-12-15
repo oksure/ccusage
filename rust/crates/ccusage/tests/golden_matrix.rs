@@ -124,6 +124,30 @@ agent_matrix! {
 }
 
 #[test]
+fn antigravity_default_roots_report_orca_and_t3code_conversations() {
+    let fixture = Fixture::new();
+    let seeded = golden::antigravity::seed_default_roots(fixture.root());
+    for kind in ["daily", "weekly", "monthly", "session"] {
+        let case = Case::new(kind, "", &["antigravity", kind, "--offline", "--json"]);
+        let output = run_case(fixture.root(), &seeded, &case);
+        assert_eq!(output.exit, "0", "{kind}: {}", output.stderr);
+        let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(report["totals"]["inputTokens"], 1300, "{kind}");
+        assert_eq!(report["totals"]["outputTokens"], 250, "{kind}");
+    }
+    golden::assert_case(
+        "antigravity",
+        fixture.root(),
+        &seeded,
+        &Case::new(
+            "daily",
+            "table_default_roots",
+            &["antigravity", "daily", "--offline"],
+        ),
+    );
+}
+
+#[test]
 fn codebuff_fixture_keeps_distinct_messages_at_the_same_instant() {
     let fixture = Fixture::new();
     let seeded = golden::codebuff::seed(fixture.root());
@@ -426,6 +450,66 @@ fn codex_daily_and_session_count_fork_requests_and_archived_copies_alike() {
                 "{context}"
             );
         }
+    }
+}
+
+#[test]
+fn antigravity_estimates_gemini_4_hydrogen_tiered_ids_at_the_base_rate() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let seeded = golden::antigravity::seed_hydrogen_tiered(root);
+    for (kind, rows) in [
+        ("daily", "daily"),
+        ("weekly", "weekly"),
+        ("monthly", "monthly"),
+        ("session", "sessions"),
+    ] {
+        let case = Case::new(kind, "", &["antigravity", kind, "--offline", "--json"]);
+        let output = run_case(root, &seeded, &case);
+        assert_eq!(output.exit, "0", "{kind}: {}", output.stderr);
+        assert!(
+            !output.stderr.contains("Missing pricing"),
+            "{kind}: {}",
+            output.stderr
+        );
+        let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        let rows = report[rows].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{kind}");
+        let breakdowns = rows[0]["modelBreakdowns"].as_array().unwrap();
+        let mut models: Vec<_> = breakdowns
+            .iter()
+            .map(|breakdown| {
+                assert!(
+                    breakdown.get("missingPricing").is_none(),
+                    "{kind}: {breakdown}"
+                );
+                assert!(
+                    (breakdown["cost"].as_f64().unwrap() - 0.003).abs() < 1e-12,
+                    "{kind}: {breakdown}"
+                );
+                assert_eq!(breakdown["estimatedPricing"], true, "{kind}: {breakdown}");
+                breakdown["modelName"].as_str().unwrap()
+            })
+            .collect();
+        models.sort_unstable();
+        assert_eq!(
+            models,
+            [
+                "gemini-4-hydrogen-tiered-high",
+                "gemini-4-hydrogen-tiered-xhigh"
+            ],
+            "{kind}"
+        );
+        golden::assert_case(
+            "antigravity",
+            root,
+            &seeded,
+            &Case::new(
+                kind,
+                "hydrogen_tiered_table",
+                &["antigravity", kind, "--offline"],
+            ),
+        );
     }
 }
 

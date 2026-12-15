@@ -59,7 +59,7 @@ cost = inputTokens         × input price
      + cacheReadTokens     × cache read price
 ```
 
-When a record includes a cache-write duration split, the calculation uses its 5-minute and 1-hour counts. Otherwise, all `cache_creation_input_tokens` use the standard cache creation rate.
+`cache_creation_input_tokens` is the number of cache-write tokens. When a record includes a cache-write duration split, its 1-hour count, capped at that number, uses the one-hour rate and the rest use the standard cache creation rate. When `cache_creation_input_tokens` is absent, the split's 5-minute and 1-hour counts are used directly. Without a split, all `cache_creation_input_tokens` use the standard cache creation rate.
 
 Explicit reasoning tokens are priced at the output rate. When the source includes reasoning in its output count, that count already covers the reasoning tokens. An unexplained difference between the recorded total and its token components contributes to the reported usage total only.
 
@@ -100,7 +100,7 @@ To use available online prices, run with `--no-offline`. For private or proxied 
 
 ## Estimated Prices
 
-A vendor's free model used through a paid host with no price of its own is priced from the closest paid listing of the same model, not at $0. Local runtimes such as Ollama, and providers that ccusage's pricing data doesn't know, keep the free price. JSON marks those model breakdowns with `estimatedPricing: true` and lists the names in `totals.estimatedModels`, and table output prints an `INFO` note. When no paid listing exists, the model is reported as missing instead. See [Estimated Prices](/guide/json-output#estimated-prices).
+A vendor's free model used through a paid host with no price of its own is priced from the closest paid listing of the same model, not at $0. Local runtimes such as Ollama, and providers that ccusage's pricing data doesn't know, keep the free price. JSON marks those model breakdowns with `estimatedPricing: true` and lists the names in `totals.estimatedModels`, and table output prints an `INFO` note. When no paid listing exists, the model is reported as missing instead. [Antigravity](/guide/antigravity/#what-gets-calculated) also prices a few model IDs that no pricing data lists, such as `gemini-4-hydrogen-tiered-high`, at their base model's rate and marks them the same way. Other agents can still reach a base rate through a regular price-neutral match, which is not an estimate; only Antigravity uses these estimated base-model fallbacks. See [Estimated Prices](/guide/json-output#estimated-prices).
 
 ## Related Guides
 
