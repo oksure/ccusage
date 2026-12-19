@@ -76,6 +76,11 @@ fn load_entries_for_context(
         });
     let mut entries = dedupe_first_wins(records, parser::entry_id);
     entries.sort_by_cached_key(|entry| (entry.timestamp, parser::entry_id(entry)));
+    if ccusage_adapter_common::billing::split_providers() {
+        for item in &mut entries {
+            ccusage_adapter_common::billing::group_entry(&mut item.entry, item.provider.as_deref());
+        }
+    }
     Ok(entries.into_iter().map(|entry| entry.entry).collect())
 }
 

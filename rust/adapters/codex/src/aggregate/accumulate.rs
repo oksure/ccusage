@@ -37,6 +37,7 @@ impl CodexModels {
             None => (crate::model_aliases::resolve_model_name(logged), None),
         };
         let id = self.resolved.intern(&model, || CodexModel {
+            split_plans: ccusage_adapter_common::billing::split_providers(),
             name: CompactString::new(model.as_ref()),
             long_context_threshold: price.as_ref().map_or(
                 crate::pricing::DEFAULT_LONG_CONTEXT_THRESHOLD_TOKENS,
@@ -50,6 +51,7 @@ impl CodexModels {
 }
 
 pub(super) struct CodexModel {
+    split_plans: bool,
     name: CompactString,
     long_context_threshold: u64,
     time_dependent: bool,
@@ -121,11 +123,16 @@ pub(super) fn accumulate_codex_usage_into_group(
         group.last_activity = Some(attribution.last_activity.to_string());
     }
 
-    if let Some(model_usage) = group.models.get_mut(model.name.as_str()) {
-        accumulate_codex_usage_into_model_usage(model_usage, event, model, timestamp, attribution);
+    let totals = if let Some(usage) = group.models.get_mut(model.name.as_str()) {
+        usage
     } else {
+        group.models.entry(model.name.to_string()).or_default()
+    };
+    accumulate_codex_usage_into_model_usage(totals, event, model, timestamp, attribution);
+    if model.split_plans {
+        let buckets = totals.plan_buckets.get_or_insert_with(Default::default);
         accumulate_codex_usage_into_model_usage(
-            group.models.entry(model.name.to_string()).or_default(),
+            &mut buckets[usize::from(attribution.paid_plan())],
             event,
             model,
             timestamp,
@@ -172,5 +179,5 @@ fn accumulate_codex_usage_into_model_usage(
                 .or_default() += usage;
         }
     }
-    model_usage.is_fallback |= attribution.is_fallback;
+    model_usage.is_fallback |= attribution.is_fallback();
 }

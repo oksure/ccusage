@@ -59,6 +59,7 @@ fn event(input_tokens: u64) -> CodexTokenUsageEvent {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: input_tokens,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     }

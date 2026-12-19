@@ -73,7 +73,9 @@ pub(super) struct CodexAttribution {
     rollout_count: u32,
     session: StringId,
     pub(super) last_activity: CompactString,
-    pub(super) is_fallback: bool,
+    // Two flags in the existing byte. Keep the size bounds below for the
+    // per-event attribution table even in reports with no plan split.
+    evidence: u8,
     service_tier: Option<CodexServiceTier>,
     reported_tier: Option<CodexServiceTier>,
     configured_tiers: ConfiguredTiers,
@@ -90,7 +92,7 @@ impl CodexAttribution {
             rollout_count: 0,
             session,
             last_activity: CompactString::new(&event.last_activity),
-            is_fallback: event.is_fallback_model,
+            evidence: u8::from(event.is_fallback_model) | (u8::from(event.paid_plan) << 1),
             service_tier: event.service_tier,
             reported_tier: event.service_tier,
             configured_tiers: provenance.configured_tier.into(),
@@ -108,7 +110,16 @@ impl CodexAttribution {
         self.reported_tier
     }
 
+    pub(super) const fn is_fallback(&self) -> bool {
+        self.evidence & 1 != 0
+    }
+    pub(super) const fn paid_plan(&self) -> bool {
+        self.evidence & 2 != 0
+    }
+
     const fn report_tier_of(&mut self, copy: &Self) {
+        // A copied usage record is only attributable if both copies agree.
+        self.evidence &= copy.evidence | 1;
         self.reported_tier = merge_codex_service_tiers(self.reported_tier, copy.reported_tier);
     }
 
@@ -122,6 +133,7 @@ impl CodexAttribution {
         }
         incoming.service_tier = self.service_tier;
         incoming.reported_tier = self.reported_tier;
+        incoming.evidence &= self.evidence | 1;
         incoming.configured_tiers = self.configured_tiers;
         incoming.rollout_count = self.rollout_count;
         *self = incoming;

@@ -12,3 +12,8 @@ Record shapes, token mapping, and cost rules are documented in [`src/README.md`]
 ## Build layer
 
 Built in the `adapters` Crane artifact layer.
+
+In the optional billing report, the provider is taken from the original
+assistant message. Provider grouping happens after replay filtering and
+deduplication. A valid stored zero stays zero, with separate evidence for
+known free previews. The provider does not change the replay signature.

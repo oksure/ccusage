@@ -41,6 +41,7 @@ fn prices_the_configured_alias_target_when_both_models_have_rates() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -96,6 +97,7 @@ fn applies_a_chained_alias_once_like_every_other_adapter() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -147,6 +149,7 @@ fn does_not_price_an_unpriced_alias_target_through_its_own_alias() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -193,6 +196,7 @@ fn groups_under_the_alias_target_whose_fuzzy_row_priced_the_usage() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -245,6 +249,7 @@ fn bills_a_fuzzy_priced_alias_target_once_even_when_it_has_its_own_alias() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -305,6 +310,7 @@ fn keeps_differently_priced_requests_in_separate_groups() {
                 output_tokens: 0,
                 reasoning_output_tokens: 0,
                 total_tokens: 100,
+                paid_plan: false,
                 is_fallback_model: false,
                 service_tier: None,
             };
@@ -345,6 +351,7 @@ fn tier_split_uses_the_supplied_pricing_entry_instead_of_embedded_rates() {
         output_tokens: 10,
         reasoning_output_tokens: 0,
         total_tokens: 250_010,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: None,
     };
@@ -458,6 +465,7 @@ fn usage_attribution_uses_file_order_when_workers_finish_in_reverse() {
         output_tokens: 20,
         reasoning_output_tokens: 0,
         total_tokens: 320,
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: Some(CodexServiceTier::Standard),
     };
@@ -547,6 +555,7 @@ fn compaction_attribution_uses_file_order_when_workers_finish_in_reverse() {
         output_tokens: 20,
         reasoning_output_tokens: 0,
         total_tokens: 320,
+        paid_plan: false,
         is_fallback_model: true,
         service_tier: Some(CodexServiceTier::Standard),
     };
@@ -2311,12 +2320,14 @@ fn replaces_the_stand_in_attribution_regardless_of_arrival_order() {
         output_tokens: 0,
         reasoning_output_tokens: 0,
         total_tokens: 100,
+        paid_plan: false,
         is_fallback_model: true,
         service_tier: Some(CodexServiceTier::Fast),
     };
     let recorded = CodexTokenUsageEvent {
         session_id: "session-a".into(),
         record_response_id: Some("resp-a".into()),
+        paid_plan: false,
         is_fallback_model: false,
         service_tier: Some(CodexServiceTier::Flex),
         last_activity: "2026-11-01T09:00:00.000Z".into(),

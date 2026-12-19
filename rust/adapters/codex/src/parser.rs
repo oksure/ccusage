@@ -457,6 +457,7 @@ fn visit_codex_session_entry(
             output_tokens: raw_usage.output_tokens,
             reasoning_output_tokens: raw_usage.reasoning_output_tokens,
             total_tokens: raw_usage.total_tokens,
+            paid_plan: false,
             is_fallback_model: is_fallback_model || model_was_inferred,
             service_tier: *current_service_tier,
         };
@@ -589,6 +590,10 @@ fn visit_codex_session_entry(
             output_tokens: raw_usage.output_tokens,
             reasoning_output_tokens: raw_usage.reasoning_output_tokens,
             total_tokens: raw_usage.total_tokens,
+            paid_plan: matches!(
+                payload.rate_limits.as_ref().and_then(|v| v.plan.as_deref()),
+                Some("plus" | "pro" | "edu" | "business" | "team" | "enterprise")
+            ),
             is_fallback_model,
             service_tier: *current_service_tier,
         },

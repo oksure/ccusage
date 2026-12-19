@@ -114,6 +114,29 @@ pub(super) const BUILTIN_PRICING: &[Supplement] = &[
         pricing: rates(0.25e-6, 1.25e-6, 0.3e-6, 0.03e-6),
         context_limit: Some(200000),
     },
+    // Standard API equivalent, not a plan charge. The long rate covers the
+    // entire request above 272k input tokens, including cached input.
+    // https://developers.openai.com/api/docs/pricing?context-length=long
+    Supplement {
+        provider: "openai",
+        model: "gpt-6.3-astra",
+        context_limit: None,
+        pricing: Pricing {
+            cache_create_1h: Some(20e-6),
+            long_context: Some(LongContext {
+                threshold: 272_000,
+                mode: LongContextMode::WholeRequest,
+                rates: LongContextRates {
+                    input: Some(16e-6),
+                    output: Some(60e-6),
+                    cache_create: Some(20e-6),
+                    cache_create_1h: Some(40e-6),
+                    cache_read: Some(0.8e-6),
+                },
+            }),
+            ..rates(8e-6, 40e-6, 10e-6, 0.4e-6)
+        },
+    },
     Supplement {
         provider: "openai",
         model: "gpt-5",

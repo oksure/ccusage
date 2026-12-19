@@ -20,3 +20,8 @@ lenient field conversions are unchanged.
 ## Build layer
 
 Built in the `adapters` Crane artifact layer.
+
+The optional billing report uses a paid `rate_limits.plan_type` only on
+the usage event that records it. It does not carry the plan to later
+requests. An inferred or recorded model name alone cannot establish the
+payment method. This split does not change request identity or pricing.

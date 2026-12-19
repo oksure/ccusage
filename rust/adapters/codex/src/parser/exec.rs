@@ -65,6 +65,7 @@ fn visit_codex_exec_usage_event(
         output_tokens: raw_usage.output_tokens,
         reasoning_output_tokens: raw_usage.reasoning_output_tokens,
         total_tokens: raw_usage.total_tokens,
+        paid_plan: false,
         is_fallback_model,
         service_tier: None,
     })

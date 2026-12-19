@@ -13,13 +13,21 @@ pub(crate) fn load_entries(cx: &LoadContext<'_>) -> Result<Vec<LoadedEntry>> {
     let loaded = read_units(&files, cx.shared.single_thread, cx.diagnostics, |file| {
         read_session_file(file, cx.diagnostics)
     });
+    let split = ccusage_adapter_common::billing::split_providers();
     let mut entries = dedupe_preferred(
         loaded.into_iter().flatten().flatten(),
         dsh_entry_key,
         DshUsageEntry::preferred_over,
     )
     .into_iter()
-    .map(|entry| dsh_entry_to_loaded(entry, cx.window.timezone(), pricing))
+    .map(|entry| {
+        let provider = if split { entry.provider.clone() } else { None };
+        let mut loaded = dsh_entry_to_loaded(entry, cx.window.timezone(), pricing);
+        if split {
+            ccusage_adapter_common::billing::group_entry(&mut loaded, provider.as_deref());
+        }
+        loaded
+    })
     .collect::<Vec<_>>();
     LoadedEntry::sort_by_timestamp(&mut entries);
     Ok(entries)

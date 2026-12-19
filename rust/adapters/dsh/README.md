@@ -115,3 +115,14 @@ from the start. A diagnostic, interrupted read or empty result prevents cache
 publication. Deduplication, model routing for pricing, rate selection and
 date grouping still run for every report. The cache can be removed between
 runs. Entries for deleted logs are never consulted during discovery.
+
+### Missing prices
+
+The route-specific fallback runs only after normal price resolution misses.
+Neuralwatt Flash 1214 and Flex use the USD list prices from the matching
+`/v1/models` records (2026-12-19), not an energy charge or an invoice.
+A cache write with no published rate keeps the request unpriced.
+See https://neuralwatt.com/models/deepseek-v4.1-flash and
+https://docs.neuralwatt.com/quickstart. Local routes have no external API
+charge. Zero-priced previews are restricted to the recorded gateway,
+exact model and confirmed time window. Successor names do not qualify.

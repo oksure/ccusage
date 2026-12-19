@@ -149,7 +149,7 @@ pub(super) struct DshUsageEntry {
     session_id: String,
     cwd: Option<Arc<str>>,
     seq: Option<i64>,
-    provider: Option<String>,
+    pub(super) provider: Option<String>,
     model: String,
     usage: TokenUsageRaw,
     report_remainder: u64,
@@ -547,6 +547,36 @@ impl DshUsageEntry {
     }
 }
 
+// Only fill missing prices on verified routes. Never extrapolate a free
+// preview to another model, gateway, or a later paid release.
+fn route_fallback(entry: &DshUsageEntry) -> Option<f64> {
+    let provider = entry.provider.as_deref()?;
+    if ccusage_adapter_common::billing::free_preview(provider, &entry.model, entry.timestamp) {
+        return Some(0.0);
+    }
+    match (provider, entry.model.as_str()) {
+        ("local", "qwen3.8-27b-gsds" | "qwen3.8-flash-next-uncensored")
+        | ("llmgw-gsds", "flash-next") => Some(0.0),
+        // /v1/models, 2026-12-19. Listed rates only, not energy billing.
+        ("neuralwatt", "deepseek-v4.1-flash-1214" | "deepseek-v4.1-flash-flex")
+            if entry.usage.cache_creation_input_tokens == 0 =>
+        {
+            let (input, cached, output) = if entry.model.ends_with("-flex") {
+                (0.0975, 0.00975, 0.39)
+            } else {
+                (0.15, 0.015, 0.60)
+            };
+            Some(
+                (entry.usage.input_tokens as f64 * input
+                    + entry.usage.cache_read_input_tokens as f64 * cached
+                    + entry.usage.output_tokens as f64 * output)
+                    / 1_000_000.0,
+            )
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn dsh_entry_to_loaded(
     entry: DshUsageEntry,
     tz: &JiffTimeZone,
@@ -574,10 +604,14 @@ pub(super) fn dsh_entry_to_loaded(
         timestamp: Some(entry.timestamp),
     };
     let priced = price_entry_for_provider(entry_pricing, entry.provider.as_deref(), pricing);
-    let cost = priced.cost;
-    let estimated_pricing = priced.estimated;
-    let missing_pricing_model = priced
-        .missing_pricing
+    let fallback = if priced.missing_pricing {
+        route_fallback(&entry)
+    } else {
+        None
+    };
+    let cost = fallback.unwrap_or(priced.cost);
+    let estimated_pricing = priced.estimated || fallback.is_some_and(|v| v > 0.0);
+    let missing_pricing_model = (priced.missing_pricing && fallback.is_none())
         .then(|| ccusage_core::model_aliases::resolve_model_name(&entry.model).into_owned());
     LoadedEntry {
         date: date_at(entry.timestamp, tz),
@@ -871,6 +905,44 @@ mod tests {
             ["openrouter/auto"]
         );
         assert_eq!(model_candidates(None, "deepseek-flash"), ["deepseek-flash"]);
+    }
+
+    #[test]
+    fn provider_prices_are_scoped_and_do_not_replace_user_rates() {
+        ccusage_test_support::install_pricing_snapshots();
+        let entry = DshUsageEntry {
+            session_id: "test".into(),
+            seq: Some(3),
+            cwd: None,
+            report_remainder: 0,
+            timestamp: TimestampMs::from_millis(1_797_000_000_000),
+            provider: Some("neuralwatt".into()),
+            model: "deepseek-v4.1-flash-1214".into(),
+            usage: TokenUsageRaw {
+                input_tokens: 1000000,
+                output_tokens: 100000,
+                cache_read_input_tokens: 100000,
+                ..Default::default()
+            },
+        };
+        let mut map = ccusage_core::PricingMap::default();
+        let run = |e, m: &ccusage_core::PricingMap| {
+            dsh_entry_to_loaded(e, &JiffTimeZone::UTC, PriceTable::Auto(m))
+        };
+        let x = run(entry.clone(), &map);
+        assert!((x.cost - 0.2115).abs() < 1e-12);
+        assert!(x.estimated_pricing && x.missing_pricing_model.is_none());
+        let mut other = entry.clone();
+        other.provider = Some("other".into());
+        assert!(run(other, &map).missing_pricing_model.is_some());
+        let mut preview = entry.clone();
+        preview.provider = Some("openrouter".into());
+        preview.model = "stealth/ox-alpha".into();
+        assert!(run(preview.clone(), &map).missing_pricing_model.is_some());
+        preview.timestamp = TimestampMs::from_millis(1_787_630_400_000);
+        assert!(run(preview, &map).missing_pricing_model.is_none());
+        map.load_json(r#"{"deepseek-v4.1-flash-1214":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000002,"cache_read_input_token_cost":0.0000001}}"#);
+        assert!((run(entry, &map).cost - 1.21).abs() < 1e-12);
     }
 
     #[test]

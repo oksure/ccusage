@@ -66,6 +66,52 @@ pub fn price_entry_for_provider<'a>(
     }
 }
 
+/// Private grouping keys for the billing report. Only apply *after* native
+/// replay removal, pricing and deduplication. Normal reports retain raw names.
+pub fn split_providers() -> bool {
+    ccusage_core::cli::environment::Environment::current()
+        .var_os("CCUSAGE_BILLING_GROUPS")
+        .as_deref()
+        == Some(std::ffi::OsStr::new("v1"))
+}
+
+/// Verified zero-price windows in UTC. The aliases were temporary previews,
+/// not evidence about the prices of their successors.
+pub fn free_preview(provider: &str, model: &str, when: ccusage_core::TimestampMs) -> bool {
+    let window = match (provider, model) {
+        // August 22 through 26, 2026. https://openrouter.ai/stealth/ox-alpha
+        ("opencode-go" | "opencode-go-worker", "ox-alpha-free")
+        | ("openrouter", "stealth/ox-alpha") => 1_787_356_800_000..1_787_788_800_000,
+        // September 16 and 17, 2026. https://openrouter.ai/stealth/union-alpha
+        ("openrouter-retaining", "stealth/union-alpha") => 1_789_516_800_000..1_789_689_600_000,
+        _ => return false,
+    };
+    window.contains(&when.as_millis())
+}
+
+/// A JSON tuple keeps arbitrary provider and model identifiers unambiguous.
+/// The billing command removes this internal key before display.
+pub fn group_entry(entry: &mut ccusage_core::LoadedEntry, provider: Option<&str>) {
+    let basis = if entry.missing_pricing_model.is_some() {
+        "unpriced"
+    } else if entry.cost == 0.0
+        && provider.zip(entry.model.as_deref()).is_some_and(|(p, m)| {
+            free_preview(p, m.strip_prefix("[pi] ").unwrap_or(m), entry.timestamp)
+        })
+    {
+        "free_preview"
+    } else if entry.stored_cost.is_some() && entry.cost == 0.0 {
+        "stored_zero"
+    } else if entry.stored_cost.is_some() {
+        "stored"
+    } else {
+        "estimate"
+    };
+    if let Ok(key) = serde_json::to_string(&(provider, &entry.model, basis)) {
+        entry.model = Some(key);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

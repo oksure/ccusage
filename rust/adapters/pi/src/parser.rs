@@ -91,6 +91,8 @@ struct PiEntryLink {
 #[derive(Debug, Deserialize)]
 struct PiMessage {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    provider: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     role: Option<String>,
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     model: Option<String>,
@@ -182,6 +184,7 @@ enum PiReplayUsagePath {
 }
 
 pub(crate) struct PiLoadedEntry {
+    pub(crate) provider: Option<String>,
     pub(crate) entry: LoadedEntry,
     source_timestamp: String,
 }
@@ -450,6 +453,7 @@ fn read_session_file_data_with_context(
         let stored_cost = stored_cost_for_mode(source_cost, mode);
         let model = identity.map(AgentModel::into_display);
         entries.push(PiLoadedEntry {
+            provider: message.provider.clone(),
             source_timestamp: timestamp_text,
             entry: LoadedEntry {
                 date: date_at(timestamp, tz),

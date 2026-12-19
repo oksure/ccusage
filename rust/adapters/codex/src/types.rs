@@ -90,6 +90,7 @@ pub(crate) const fn merge_codex_service_tiers(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CodexTokenUsageEvent {
+    pub(crate) paid_plan: bool,
     pub(crate) session_id: String,
     pub(crate) response_id: Option<String>,
     pub(crate) record_response_id: Option<std::sync::Arc<str>>,
@@ -128,6 +129,8 @@ pub(crate) struct CodexTimestampedUsage {
 
 #[derive(Debug, Clone, Default)]
 pub struct CodexModelUsage {
+    // Only the opt-in provider report builds these two post-dedup buckets.
+    pub(crate) plan_buckets: Option<Box<[Self; 2]>>,
     pub(crate) usage: CodexUsageBucket,
     pub(crate) tier_usage: TierBuckets,
     pub(crate) recorded_tier_usage: RecordedTierUsage,
@@ -182,7 +185,12 @@ codex_record! { CodexLogEntry {
     metadata: Option<CodexModelMetadata<'a>> = "metadata" => Metadata, LossyObject,
 } }
 
+codex_record! { CodexRateLimits {
+    plan: Option<Cow<'a, str>> = "plan_type" => PlanType, LossyString,
+} }
+
 codex_record! { CodexPayload {
+    rate_limits: Option<CodexRateLimits<'a>> = "rate_limits" => RateLimits, LossyObject,
     payload_type: Option<Cow<'a, str>> = "type" => PayloadType, LossyString,
     info: Option<CodexInfo<'a>> = "info" => Info, LossyObject,
     model: Option<Cow<'a, str>> = "model" => Model, LossyString,

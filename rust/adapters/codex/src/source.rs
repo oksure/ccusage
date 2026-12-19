@@ -78,14 +78,30 @@ pub fn unified_row_from_group(
     let mut model_breakdowns = group
         .models
         .iter()
-        .map(|(model, usage)| {
+        .flat_map(|(model, usage)| {
+            let groups = match &usage.plan_buckets {
+                Some(buckets) => [Some((false, &buckets[0])), Some((true, &buckets[1]))],
+                None => [Some((false, usage)), None],
+            };
+            groups
+                .into_iter()
+                .flatten()
+                .filter(|(_, u)| usage.plan_buckets.is_none() || u.total_tokens > 0)
+                .map(move |(paid, u)| (model, u, usage.plan_buckets.is_some(), paid))
+        })
+        .map(|(model, usage, split, paid)| {
             let input = non_cached_input_tokens(
                 usage.usage.input_tokens,
                 usage.usage.cached_input_tokens,
                 usage.usage.cache_creation_tokens,
             );
             ModelBreakdown {
-                model_name: model.clone(),
+                model_name: if split {
+                    serde_json::to_string(&(paid.then_some("chatgpt-plan"), model, "estimate"))
+                        .unwrap_or_else(|_| model.clone())
+                } else {
+                    model.clone()
+                },
                 input_tokens: input,
                 output_tokens: usage.usage.output_tokens,
                 cache_creation_tokens: usage.usage.cache_creation_tokens,
@@ -188,6 +204,53 @@ mod diagnostic_tests {
             })
             .unwrap()
             .rows
+    }
+
+    #[test]
+    fn astra_prices_whole_requests_and_only_attributes_explicit_plans() {
+        ccusage_test_support::install_pricing_snapshots();
+        let fixture = Fixture::new();
+        for (id, input, plan) in [("a", 272000, "plus"), ("b", 272001, "unknown")] {
+            let record = serde_json::json!({
+                "timestamp":"2026-12-13T00:00:01Z","type":"event_msg",
+                "payload":{"type":"token_count","rate_limits":{"plan_type":plan},
+                "info":{"model":"gpt-6.3-astra","last_token_usage":{
+                    "input_tokens":input,"cached_input_tokens":200000,
+                    "output_tokens":100,"total_tokens":input+100}}}
+            });
+            fixture.write_file(format!("sessions/{id}.jsonl"), record.to_string());
+        }
+        Environment::with_vars([
+            ("CODEX_HOME", Some(fixture.root().into())),
+            ("CCUSAGE_BILLING_GROUPS", Some("v1".into())),
+        ])
+        .run(|| {
+            let rows = unified_codex_rows(
+                &SharedArgs {
+                    offline: true,
+                    ..Default::default()
+                },
+                AgentReportKind::Daily,
+            );
+            let expected = (72000.0 * 8.0
+                + 200000.0 * 0.4
+                + 100.0 * 40.0
+                + 72001.0 * 16.0
+                + 200000.0 * 0.8
+                + 100.0 * 60.0)
+                / 1e6;
+            assert_eq!(rows[0].total_tokens, 544201);
+            assert!((rows[0].total_cost - expected).abs() < 1e-10);
+            assert_eq!(rows[0].model_breakdowns.len(), 2);
+            for row in &rows[0].model_breakdowns {
+                let key: serde_json::Value = serde_json::from_str(&row.model_name).unwrap();
+                assert_eq!(
+                    key[0].as_str(),
+                    (row.input_tokens == 72000).then_some("chatgpt-plan")
+                );
+                assert!(!row.missing_pricing);
+            }
+        });
     }
 
     #[test]
