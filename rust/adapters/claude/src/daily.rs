@@ -17,6 +17,7 @@ use super::{
 };
 
 mod accumulate;
+mod billing;
 mod read;
 mod record;
 mod response_chain;

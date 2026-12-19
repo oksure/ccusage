@@ -2222,3 +2222,75 @@ fn user_config_in_a_tilde_claude_config_dir_entry_is_loaded() {
 
     assert_eq!(json["totals"]["totalCost"], 1.0);
 }
+
+#[test]
+fn billing_partitions_deduplicated_claude_usage_without_changing_normal_reports()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new();
+    let mut lines = String::new();
+    for i in 0..4 {
+        let row = serde_json::json!({
+            "timestamp": format!("2026-01-01T00:00:0{i}Z"), "sessionId": "same",
+            "requestId": format!("req-{i}"), "costUSD":1.0,
+            "message":{"id":format!("msg-{i}"),"model":"claude-sonnet-4-20250514","usage":{"input_tokens":i+1,"output_tokens":1}}
+        });
+        lines.push_str(&format!("{row}\n{row}\n"));
+    }
+    fixture.write_file("projects/a/same.jsonl", lines);
+    fixture.write_file(
+        "routes.jsonl",
+        concat!(
+            "{\"session\":\"same\",\"at_ms\":1767225601000,\"route\":\"subscription\"}\n",
+            "{\"session\":\"same\",\"at_ms\":1767225602000,\"route\":\"api\"}\n",
+            "{\"session\":\"same\",\"at_ms\":1767225603000,\"route\":\"unknown\"}\n"
+        ),
+    );
+    let run = |grouped: bool| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let mut cmd = claude_command(&fixture);
+        cmd.env("CCUSAGE_CLAUDE_ROUTES", fixture.root().join("routes.jsonl"));
+        if grouped {
+            cmd.env("CCUSAGE_BILLING_GROUPS", "v1");
+        }
+        let out = cmd
+            .args([
+                "daily",
+                "--offline",
+                "--by-agent",
+                "--json",
+                "--timezone",
+                "UTC",
+            ])
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(serde_json::from_slice(&out.stdout)?)
+    };
+    let ordinary = run(false)?;
+    let groups = run(true)?;
+    assert_eq!(groups["totals"], ordinary["totals"]);
+    assert_eq!(groups["totals"]["totalTokens"], 14);
+    assert_eq!(
+        ordinary["daily"][0]["agents"][0]["modelBreakdowns"][0]["modelName"],
+        "claude-sonnet-4-20250514"
+    );
+    let models = groups["daily"][0]["agents"][0]["modelBreakdowns"]
+        .as_array()
+        .ok_or("missing groups")?;
+    assert_eq!(models.len(), 4);
+    for row in models {
+        let (route, _, _): (String, String, String) =
+            serde_json::from_str(row["modelName"].as_str().ok_or("model")?)?;
+        let expected = match route.as_str() {
+            "claude-assumed" => 1,
+            "claude-plan" => 2,
+            "claude-api" => 3,
+            "claude-unknown" => 4,
+            _ => return Err("unexpected provider".into()),
+        };
+        assert_eq!(row["inputTokens"], expected);
+    }
+    Ok(())
+}
