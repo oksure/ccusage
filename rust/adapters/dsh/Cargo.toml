@@ -19,3 +19,7 @@ insta.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ring.workspace = true
+rustix = { workspace = true, features = ["fs"] }

@@ -98,3 +98,20 @@ focused report snapshots.
 ## Build layer
 
 Built in the `adapters` Crane artifact layer.
+
+## Repeat reports on Linux
+
+Set `CCUSAGE_DSH_CACHE_DIR` to an absolute, private directory to reuse the parsed
+usage of unchanged compressed files of at least 1 MiB. Unset or empty disables
+reuse. The parent must exist. The adapter only uses an owner-only directory and
+private regular files. A missing or unusable cache falls back to the source log.
+
+Each cached row holds the timestamp, sequence, provider, model, token buckets
+and remainder. No prompts, responses, session IDs, working directories, prices
+or finished reports are cached. The reader verifies the complete compressed
+file and row bytes with SHA-256, rereads the session identity from the header
+and checks the file did not change while being read. A changed log is parsed
+from the start. A diagnostic, interrupted read or empty result prevents cache
+publication. Deduplication, model routing for pricing, rate selection and
+date grouping still run for every report. The cache can be removed between
+runs. Entries for deleted logs are never consulted during discovery.

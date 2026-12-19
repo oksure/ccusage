@@ -155,7 +155,21 @@ pub(super) struct DshUsageEntry {
     report_remainder: u64,
 }
 
+#[cfg(target_os = "linux")]
+mod cache;
+
 pub(super) fn read_session_file(
+    path: &Path,
+    diagnostics: &Diagnostics,
+) -> Result<Vec<DshUsageEntry>, UnitError> {
+    #[cfg(target_os = "linux")]
+    if let Some(cache) = cache::Snapshot::open(path) {
+        return cache.read(path, diagnostics);
+    }
+    parse_session_file(path, diagnostics)
+}
+
+fn parse_session_file(
     path: &Path,
     diagnostics: &Diagnostics,
 ) -> Result<Vec<DshUsageEntry>, UnitError> {

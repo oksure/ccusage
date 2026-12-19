@@ -335,6 +335,14 @@ impl Diagnostics {
         self.state().skipped_stale
     }
 
+    /// True only when a replay could omit this unit's diagnostics without losing information.
+    pub fn is_empty(&self) -> bool {
+        let state = self.state();
+        !state.skipped_stale
+            && state.notes.is_empty()
+            && state.tallies.iter().all(|t| t.units.is_empty())
+    }
+
     pub fn skipped(&self, kind: SkipKind) -> u64 {
         self.state().tallies[kind as usize].skips()
     }

@@ -303,6 +303,8 @@ dependencies = [
  "ccusage-test-support",
  "insta",
  "jiff",
+ "ring",
+ "rustix",
  "serde",
  "serde_json",
  "zstd",
