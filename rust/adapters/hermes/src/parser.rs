@@ -17,6 +17,7 @@ use crate::{
 };
 
 pub(super) struct HermesEntry {
+    logged_provider: Option<String>,
     timestamp: TimestampMs,
 
     pub(super) session_id: String,
@@ -92,6 +93,7 @@ pub(super) fn read_session_row(
 
         session_id,
         provider: normalize_provider(provider_raw.as_deref(), &model),
+        logged_provider: provider_raw,
         model,
         usage: TokenUsageRaw {
             input_tokens,
@@ -162,7 +164,7 @@ pub(super) fn to_loaded_entry(
 ) -> LoadedEntry {
     let (cost, missing_pricing_model, estimated_pricing) = price_hermes(&entry, pricing);
     let stored_cost = stored_cost_for_mode(ccusage_core::cost::recorded_cost(entry.cost_usd), mode);
-    LoadedEntry {
+    let loaded = LoadedEntry {
         date: date_at(entry.timestamp, tz),
         timestamp: entry.timestamp,
         project: Arc::from("hermes"),
@@ -181,7 +183,8 @@ pub(super) fn to_loaded_entry(
         message_id: Some(format!("hermes:{}", entry.session_id)),
         version: None,
         recorded_cost: entry.cost_usd,
-    }
+    };
+    ccusage_adapter_common::billing::finish_stored_entry(loaded, entry.logged_provider.as_deref())
 }
 
 fn price_hermes(entry: &HermesEntry, pricing: PriceTable<'_>) -> (f64, Option<String>, bool) {
@@ -229,6 +232,7 @@ mod tests {
     fn zero_rates_stop_candidate_fallback() {
         ccusage_test_support::install_pricing_snapshots();
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00Z").unwrap(),
 
             session_id: "s".into(),
@@ -267,6 +271,7 @@ mod tests {
                 (CostMode::Calculate, 0.2),
             ] {
                 let entry = HermesEntry {
+                    logged_provider: None,
                     timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00Z").unwrap(),
 
                     session_id: "s".to_string(),
@@ -398,6 +403,7 @@ mod tests {
         let pricing = ccusage_core::PricingMap::load_embedded();
         for model in ["gpt-5.5", "grok-4.3"] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00.000Z").unwrap(),
 
                 session_id: format!("session-{model}"),
@@ -427,6 +433,7 @@ mod tests {
         ccusage_test_support::install_pricing_snapshots();
         let pricing = ccusage_core::PricingMap::load_embedded();
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00.000Z").unwrap(),
 
             session_id: "subscription-included".to_string(),
@@ -455,6 +462,7 @@ mod tests {
         ccusage_test_support::install_pricing_snapshots();
         let pricing = ccusage_core::PricingMap::load_embedded();
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00.000Z").unwrap(),
 
             session_id: "metered".to_string(),
@@ -479,6 +487,7 @@ mod tests {
     fn tries_provider_qualified_model_candidate_first() {
         ccusage_test_support::install_pricing_snapshots();
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-05-19T00:00:00.000Z").unwrap(),
 
             session_id: "session-provider".to_string(),
@@ -526,6 +535,7 @@ mod tests {
             }"#,
         );
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-08-17T01:00:00Z").unwrap(),
 
             session_id: "session-deepseek".to_string(),
@@ -558,6 +568,7 @@ mod tests {
         ccusage_test_support::install_pricing_snapshots();
         let pricing = ccusage_core::PricingMap::load_embedded();
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-08-17T01:00:00Z").unwrap(),
 
             session_id: "session-deepseek-fallback".to_string(),
@@ -612,6 +623,7 @@ mod tests {
             }"#,
         );
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-08-17T01:00:00Z").unwrap(),
 
             session_id: "session-deepseek-fuzzy-fallback".to_string(),
@@ -642,6 +654,7 @@ mod tests {
         assert!((price_hermes(&entry, PriceTable::Auto(&pricing)).0 - 0.44).abs() < 1e-12);
 
         let longer_entry = HermesEntry {
+            logged_provider: None,
             model: "deepseek.v4.flash-preview".to_string(),
             session_id: "session-deepseek-fuzzy-fallback".to_string(),
             ..entry
@@ -670,6 +683,7 @@ mod pricing_identity_tests {
         let pricing = ccusage_core::PricingMap::load_embedded();
         for (provider, expected) in [("openrouter", 0.0015), ("deepseek", 0.00075)] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
 
                 session_id: "session-deepseek".to_string(),
@@ -696,6 +710,7 @@ mod pricing_identity_tests {
         let pricing = ccusage_core::PricingMap::load_embedded();
         for logged in ["vertex_ai", "google-vertex", "google"] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-12-02T00:00:00Z").unwrap(),
                 session_id: "session-gemini".to_string(),
                 model: "gemini-4-argon".to_string(),
@@ -732,6 +747,7 @@ mod pricing_identity_tests {
             ("google", 4.0),
         ] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-12-02T00:00:00Z").unwrap(),
                 session_id: "session-gemini".to_string(),
                 model: "gemini-4-argon".to_string(),
@@ -758,6 +774,7 @@ mod pricing_identity_tests {
             ("2026-05-15T14:59:12Z", 0.003),
         ] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp(instant).unwrap(),
                 session_id: "session-grok".to_string(),
                 model: "grok-code-fast-1".to_string(),
@@ -799,6 +816,7 @@ mod pricing_identity_tests {
             let pricing =
                 pricing.with_user_overrides([(&id, &rates), (&qualified_id, &provider_override)]);
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
 
                 session_id: "s".into(),
@@ -834,6 +852,7 @@ mod pricing_identity_tests {
             }"#,
         );
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
             session_id: "s".into(),
             model: "alias-source-model".into(),
@@ -870,6 +889,7 @@ mod pricing_identity_tests {
         };
         let pricing = pricing.with_user_overrides([(&id, &rates)]);
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
             session_id: "s".into(),
             model: "alias-source-model".into(),
@@ -899,6 +919,7 @@ mod pricing_identity_tests {
         let pricing =
             ccusage_core::PricingMap::load_embedded().with_user_overrides([(&id, &rates)]);
         let entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
             session_id: "s".into(),
             model: "glm-4.7".into(),
@@ -922,6 +943,7 @@ mod pricing_identity_tests {
         let pricing = ccusage_core::PricingMap::load_embedded();
         let model = "deepseek.v4.flash";
         let mut entry = HermesEntry {
+            logged_provider: None,
             timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
 
             session_id: "s".into(),
@@ -1016,6 +1038,7 @@ mod pricing_identity_tests {
             ),
         ] {
             let entry = HermesEntry {
+                logged_provider: None,
                 timestamp: ccusage_core::parse_ts_timestamp("2026-11-17T10:00:00Z").unwrap(),
 
                 session_id: "s".into(),

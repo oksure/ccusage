@@ -79,6 +79,10 @@ pub fn split_providers() -> bool {
 /// not evidence about the prices of their successors.
 pub fn free_preview(provider: &str, model: &str, when: ccusage_core::TimestampMs) -> bool {
     let window = match (provider, model) {
+        // Confirmed OpenCode free model IDs, restricted to observed UTC days.
+        // https://models.opencode.ai/providers/opencode/
+        ("opencode", "qwen3.6-plus-free") => 1775347200000..1775433600000,
+        ("opencode-zen", "deepseek-v4-flash-free") => 1785888000000..1785974400000,
         // August 22 through 26, 2026. https://openrouter.ai/stealth/ox-alpha
         ("opencode-go" | "opencode-go-worker", "ox-alpha-free")
         | ("openrouter", "stealth/ox-alpha") => 1_787_356_800_000..1_787_788_800_000,
@@ -87,6 +91,26 @@ pub fn free_preview(provider: &str, model: &str, when: ccusage_core::TimestampMs
         _ => return false,
     };
     window.contains(&when.as_millis())
+}
+
+/// Preserve configured prices and any recorded payment. A zero with no
+/// corroborating provider/model/time evidence must remain unpriced.
+pub fn finish_stored_entry(
+    mut entry: ccusage_core::LoadedEntry,
+    provider: Option<&str>,
+) -> ccusage_core::LoadedEntry {
+    if entry.missing_pricing_model.is_some()
+        && entry.recorded_cost == Some(0.0)
+        && provider
+            .zip(entry.model.as_deref())
+            .is_some_and(|(p, m)| free_preview(p, m, entry.timestamp))
+    {
+        entry.missing_pricing_model = None;
+    }
+    if split_providers() {
+        group_entry(&mut entry, provider);
+    }
+    entry
 }
 
 /// A JSON tuple keeps arbitrary provider and model identifiers unambiguous.
@@ -115,6 +139,21 @@ pub fn group_entry(entry: &mut ccusage_core::LoadedEntry, provider: Option<&str>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_preview_requires_the_exact_provider_and_date() {
+        use ccusage_core::TimestampMs;
+        let aug = TimestampMs::from_millis(1_787_630_400_000);
+        assert!(free_preview("openrouter", "stealth/ox-alpha", aug));
+        assert!(free_preview("opencode-go", "ox-alpha-free", aug));
+        assert!(!free_preview("openrouter", "ox-alpha-free", aug));
+        assert!(!free_preview(
+            "opencode-go",
+            "ox-alpha-free",
+            TimestampMs::UNIX_EPOCH
+        ));
+        assert!(!free_preview("opencode", "qwen3.6-plus-free", aug));
+    }
 
     #[test]
     fn every_vertex_spelling_is_the_vertex_host() {

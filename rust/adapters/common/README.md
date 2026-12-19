@@ -23,3 +23,9 @@ A route or a zero value does not establish the paid amount.
 The GPT-6.3 Astra fallback uses Standard short and whole-request long rates
 from https://developers.openai.com/api/docs/pricing?context-length=long
 (2026-12-19), including cached input when checking the 272,000 boundary.
+
+Hermes and OpenCode keep the logged provider in the grouping key. The
+billing resolver does not infer a payment route from a model-only fallback.
+Both adapters require matching provider, model and time evidence plus a
+recorded zero to clear a missing-price warning for a historical free model.
+Positive stored costs and explicitly configured prices take precedence.

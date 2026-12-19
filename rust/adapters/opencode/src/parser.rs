@@ -389,7 +389,7 @@ impl OpenCodeUsage {
         let missing_pricing_model = priced.missing_pricing.then(|| model.clone());
         let stored_cost = stored_cost_for_mode(recorded_cost, mode);
         let loaded_session_id = self.session_id.unwrap_or_else(|| "unknown".to_string());
-        Ok(Some(LoadedEntry {
+        let loaded = LoadedEntry {
             date: date_at(timestamp, tz),
             timestamp,
             project: Arc::clone(&PROJECT),
@@ -408,7 +408,11 @@ impl OpenCodeUsage {
             message_id: self.id,
             version: None,
             recorded_cost: self.stored_cost,
-        }))
+        };
+        Ok(Some(ccusage_adapter_common::billing::finish_stored_entry(
+            loaded,
+            Some(&provider),
+        )))
     }
 }
 
