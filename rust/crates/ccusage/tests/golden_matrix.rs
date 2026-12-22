@@ -124,6 +124,30 @@ agent_matrix! {
 }
 
 #[test]
+fn antigravity_default_roots_report_orca_and_t3code_conversations() {
+    let fixture = Fixture::new();
+    let seeded = golden::antigravity::seed_default_roots(fixture.root());
+    for kind in ["daily", "weekly", "monthly", "session"] {
+        let case = Case::new(kind, "", &["antigravity", kind, "--offline", "--json"]);
+        let output = run_case(fixture.root(), &seeded, &case);
+        assert_eq!(output.exit, "0", "{kind}: {}", output.stderr);
+        let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(report["totals"]["inputTokens"], 1300, "{kind}");
+        assert_eq!(report["totals"]["outputTokens"], 250, "{kind}");
+    }
+    golden::assert_case(
+        "antigravity",
+        fixture.root(),
+        &seeded,
+        &Case::new(
+            "daily",
+            "table_default_roots",
+            &["antigravity", "daily", "--offline"],
+        ),
+    );
+}
+
+#[test]
 fn codebuff_fixture_keeps_distinct_messages_at_the_same_instant() {
     let fixture = Fixture::new();
     let seeded = golden::codebuff::seed(fixture.root());
@@ -379,6 +403,62 @@ fn pi_tied_fork_keeps_the_first_path_in_both_read_modes() {
 }
 
 #[test]
+fn pi_side_calls_count_in_every_report_and_store() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let seeded = golden::pi::seed_side_usage(root);
+    let config = root.join(golden::pi::SIDE_USAGE_CONFIG);
+    let config = config.to_string_lossy();
+    let pi_totals = (2530, 1.0);
+    let pi_and_omp_totals = (5060, 2.0);
+    for kind in ["daily", "weekly", "monthly", "session"] {
+        for (args, breakdown_store, (total_tokens, total_cost)) in [
+            (vec!["pi", kind], "pi", pi_totals),
+            (vec![kind, "--config", &config], "omp", pi_and_omp_totals),
+        ] {
+            let mut case = Case::new(kind, "", &args);
+            case.args
+                .extend(["--offline", "--json", "--mode", "display"].map(str::to_string));
+            let output = run_case(root, &seeded, &case);
+            assert_eq!(output.exit, "0", "{args:?}: {}", output.stderr);
+            let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+            let totals = &report["totals"];
+            let context = format!("{args:?}");
+            assert_eq!(totals["totalTokens"], total_tokens, "{context}");
+            assert_eq!(totals["totalCost"], total_cost, "{context}");
+            let rows = report[kind].as_array().or(report["sessions"].as_array());
+            let breakdowns = rows
+                .unwrap()
+                .iter()
+                .flat_map(|row| row["modelBreakdowns"].as_array().unwrap())
+                .collect::<Vec<_>>();
+            for (model, input, output, cost) in [
+                ("claude-haiku-4-5-20251001", 200, 20, 0.25),
+                ("gpt-5", 300, 30, 0.125),
+            ] {
+                let model = format!("[{breakdown_store}] {model}");
+                let matched = breakdowns
+                    .iter()
+                    .filter(|breakdown| breakdown["modelName"] == model.as_str())
+                    .map(|breakdown| {
+                        (
+                            breakdown["inputTokens"].clone(),
+                            breakdown["outputTokens"].clone(),
+                            breakdown["cost"].clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    matched,
+                    [(input.into(), output.into(), cost.into())],
+                    "{context} {model}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn codex_daily_and_session_count_fork_requests_and_archived_copies_alike() {
     let fixture = Fixture::new();
     let root = fixture.root();
@@ -426,6 +506,66 @@ fn codex_daily_and_session_count_fork_requests_and_archived_copies_alike() {
                 "{context}"
             );
         }
+    }
+}
+
+#[test]
+fn antigravity_estimates_gemini_4_hydrogen_tiered_ids_at_the_base_rate() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let seeded = golden::antigravity::seed_hydrogen_tiered(root);
+    for (kind, rows) in [
+        ("daily", "daily"),
+        ("weekly", "weekly"),
+        ("monthly", "monthly"),
+        ("session", "sessions"),
+    ] {
+        let case = Case::new(kind, "", &["antigravity", kind, "--offline", "--json"]);
+        let output = run_case(root, &seeded, &case);
+        assert_eq!(output.exit, "0", "{kind}: {}", output.stderr);
+        assert!(
+            !output.stderr.contains("Missing pricing"),
+            "{kind}: {}",
+            output.stderr
+        );
+        let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        let rows = report[rows].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{kind}");
+        let breakdowns = rows[0]["modelBreakdowns"].as_array().unwrap();
+        let mut models: Vec<_> = breakdowns
+            .iter()
+            .map(|breakdown| {
+                assert!(
+                    breakdown.get("missingPricing").is_none(),
+                    "{kind}: {breakdown}"
+                );
+                assert!(
+                    (breakdown["cost"].as_f64().unwrap() - 0.003).abs() < 1e-12,
+                    "{kind}: {breakdown}"
+                );
+                assert_eq!(breakdown["estimatedPricing"], true, "{kind}: {breakdown}");
+                breakdown["modelName"].as_str().unwrap()
+            })
+            .collect();
+        models.sort_unstable();
+        assert_eq!(
+            models,
+            [
+                "gemini-4-hydrogen-tiered-high",
+                "gemini-4-hydrogen-tiered-xhigh"
+            ],
+            "{kind}"
+        );
+        golden::assert_case(
+            "antigravity",
+            root,
+            &seeded,
+            &Case::new(
+                kind,
+                "hydrogen_tiered_table",
+                &["antigravity", kind, "--offline"],
+            ),
+        );
     }
 }
 
