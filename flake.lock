@@ -117,23 +117,23 @@
     "litellm": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-wUKsSxJi5p4/XRPYUdri8J2lN0nx2wrwc8zKqlrS8QE=",
+        "narHash": "sha256-iaIl8CtPD1zLKWZiOvPgmjzElS/fooURdzsy1s8vD98=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/a63fcb231ed8703fc93d0ca258fd6a6945ac7195/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/bda4cf042faf3dc05f0cd6a649b9cbb0b0ba3446/model_prices_and_context_window.json"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/a63fcb231ed8703fc93d0ca258fd6a6945ac7195/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/bda4cf042faf3dc05f0cd6a649b9cbb0b0ba3446/model_prices_and_context_window.json"
       }
     },
     "models-dev": {
       "flake": false,
       "locked": {
-        "lastModified": 1797883722,
-        "narHash": "sha256-HM8igm92pquTPYV+P7IF6zAsyy4zBDTfol3xM83Hbwg=",
+        "lastModified": 1797942941,
+        "narHash": "sha256-3/Rg+LAJWgAdq1TyzVyHpZFxtCnJcsavfXJ/2e6XCPI=",
         "owner": "anomalyco",
         "repo": "models.dev",
-        "rev": "749384554e50b632adb5fdcd6950cff04123380f",
+        "rev": "8cab8af18a0ca523c1b913a1ad78875e6a3178b8",
         "type": "github"
       },
       "original": {
