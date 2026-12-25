@@ -62,6 +62,19 @@ fn calculate_mode_uses_primary_mythos_prices_from_the_embedded_snapshot() {
 }
 
 #[test]
+fn missing_session_passes_json_null_through_jq() {
+    let fixture = Fixture::new();
+    fixture.create_dir_all("projects");
+    let mut command = support::hermetic_command_with_tools(fixture.root(), &["jq"]);
+    command.env("CLAUDE_CONFIG_DIR", fixture.root());
+    let args = ["claude", "session", "--id", "missing", "--offline"];
+    let plain = run_ccusage(&fixture, &[&args[..], &["--json"]].concat(), None);
+    assert_eq!(plain.trim(), "null");
+    let filtered = run_command(command, &[&args[..], &["--jq", ". == null"]].concat(), None);
+    assert_eq!(filtered.trim(), "true");
+}
+
+#[test]
 fn session_id_deduplicates_repeated_message_usage() {
     let fixture = Fixture::new();
     let messages = [
@@ -482,6 +495,247 @@ fn run_command_output(
     output
 }
 
+fn statusline_output(fixture: &Fixture, model: &str, flags: &[&str]) -> std::process::Output {
+    let hook = serde_json::json!({
+        "session_id": "session-now",
+        "transcript_path": fixture.path("transcript.jsonl"),
+        "model": {"display_name": model},
+        "cost": {"total_cost_usd": 1.0}
+    })
+    .to_string();
+    let mut command = claude_command(fixture);
+    command
+        .env("TMP", fixture.path("tmp"))
+        .env("TEMP", fixture.path("tmp"))
+        .args(["claude", "statusline", "--offline"]);
+    run_command_output(command, flags, Some(&hook))
+}
+
+#[test]
+fn statusline_rejects_session_paths_as_cache_names() {
+    let fixture = Fixture::new();
+    let transcript = fixture.write_file("transcript.jsonl", "");
+    let outside = fixture.write_file("tmp/outside.lock", "unchanged");
+    let cache_dir = fixture.path("tmp/ccusage-semaphore");
+    for session in ["../outside", "nested/child", r"..\outside", "c:drive"] {
+        let mut command = claude_command(&fixture);
+        command
+            .env("TMP", fixture.path("tmp"))
+            .env("TEMP", fixture.path("tmp"));
+        let output = run_command_output(
+            command,
+            &["claude", "statusline", "--offline", "--cache"],
+            Some(&statusline_hook(session, &transcript)),
+        );
+        assert!(String::from_utf8(output.stdout).unwrap().contains("Model"));
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
+        assert!(!cache_dir.exists(), "{session}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn statusline_leaves_shared_legacy_entries_behind_on_upgrade() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let transcript = fixture.write_file("transcript.jsonl", "");
+    let dir = fixture.create_dir_all("tmp/ccusage-semaphore");
+    let previous = serde_json::json!({
+        "date": "2026-01-01T00:00:00Z",
+        "lastOutput": "Untrusted",
+        "lastUpdateTime": 0,
+        "transcriptPath": transcript,
+        "transcriptMtime": 0,
+        "isUpdating": true,
+        "pid": std::process::id()
+    })
+    .to_string();
+    let old = fixture.write_file("tmp/ccusage-semaphore/session-now.lock", &previous);
+    let legacy = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&old)
+        .unwrap();
+    legacy.try_lock().unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o775)).unwrap();
+    for model in ["First", "Second"] {
+        let output = statusline_output(&fixture, model, &["--cache", "--refresh-interval", "600"]);
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(text.contains("First"), "{text}");
+    }
+    assert_eq!(std::fs::read_to_string(old).unwrap(), previous);
+    let mut directories = ccusage_test_support::read_fixture_dir(&fixture.path("tmp"))
+        .unwrap()
+        .map(|item| item.unwrap().path())
+        .filter(|path| path != &dir && path.join("session-now.lock").is_file());
+    let private = directories.next().expect("private cache directory");
+    assert_eq!(
+        std::fs::metadata(private).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(directories.next().is_none());
+}
+
+#[test]
+#[cfg(unix)]
+fn statusline_does_not_follow_a_link_in_the_cache_path() {
+    use std::os::unix::fs::symlink;
+
+    for part in ["directory", "entry", "writer"] {
+        let fixture = Fixture::new();
+        fixture.write_file("transcript.jsonl", "");
+        let outside = fixture.write_file("outside/session-now.lock", "unchanged");
+        let dir = fixture.path("tmp/ccusage-semaphore");
+        if part == "directory" {
+            fixture.create_dir_all("tmp");
+            symlink(outside.parent().unwrap(), &dir).unwrap();
+        } else {
+            fixture.create_dir_all("tmp/ccusage-semaphore");
+            let extension = if part == "entry" { "lock" } else { "writer" };
+            symlink(&outside, dir.join(format!("session-now.{extension}"))).unwrap();
+        }
+        let output = statusline_output(&fixture, "Fresh", &["--cache", "--debug"]);
+        assert!(String::from_utf8(output.stdout).unwrap().contains("Fresh"));
+        assert!(
+            String::from_utf8(output.stderr)
+                .unwrap()
+                .contains("could not write statusline cache")
+        );
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "unchanged");
+        if part == "writer" {
+            assert!(!dir.join("session-now.lock").exists());
+        }
+    }
+}
+
+#[test]
+fn statusline_only_reuses_and_writes_the_cache_when_enabled() {
+    let fixture = Fixture::new();
+    fixture.write_file("transcript.jsonl", "");
+    let cache = fixture.path("tmp/ccusage-semaphore/session-now.lock");
+    let render = |flag: &str, model: &str, interval: &str| {
+        let output = statusline_output(&fixture, model, &[flag, "--refresh-interval", interval]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(render("--no-cache", "First", "600").contains("First"));
+    assert!(!cache.parent().unwrap().exists());
+    let cached = render("--cache", "Second", "600");
+    let saved = std::fs::read(&cache).unwrap();
+    assert!(cached.contains("Second"));
+    assert!(render("--no-cache", "Third", "600").contains("Third"));
+    assert_eq!(std::fs::read(&cache).unwrap(), saved);
+    assert_eq!(render("--cache", "Fourth", "600"), cached);
+    assert!(render("--cache", "Fifth", "0").contains("Fifth"));
+}
+
+#[test]
+fn statusline_detects_transcript_changes_before_and_at_the_unix_epoch() {
+    let fixture = Fixture::new();
+    let render = |model: &str| {
+        let output = statusline_output(&fixture, model, &["--cache", "--refresh-interval", "600"]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let transcript = fixture.write_file("transcript.jsonl", "");
+    set_modified(&transcript, instant("1969-12-31T00:00:00Z"));
+    let first = render("First");
+    assert!(first.contains("First"));
+    assert_eq!(render("Unchanged"), first);
+    set_modified(&transcript, instant("1969-12-31T23:59:59.999500Z"));
+    assert!(render("LastMillisecond").contains("LastMillisecond"));
+    set_modified(&transcript, instant("1969-12-31T23:59:59.999900Z"));
+    assert!(render("BeforeEpoch").contains("BeforeEpoch"));
+    set_modified(&transcript, instant("1970-01-01T00:00:00Z"));
+    assert!(render("Epoch").contains("Epoch"));
+    std::fs::remove_file(transcript).unwrap();
+    assert!(render("Missing").contains("Missing"));
+}
+
+#[test]
+fn statusline_detects_two_transcript_writes_in_one_millisecond() {
+    let fixture = Fixture::new();
+    let transcript = fixture.write_file("transcript.jsonl", "");
+    let render = |model: &str| {
+        let output = statusline_output(&fixture, model, &["--cache", "--refresh-interval", "600"]);
+        String::from_utf8(output.stdout).unwrap()
+    };
+    set_modified(&transcript, instant("2026-01-01T00:00:00.000100Z"));
+    assert!(render("First").contains("First"));
+    set_modified(&transcript, instant("2026-01-01T00:00:00.000900Z"));
+    let second = render("Second");
+    assert!(second.contains("Second"), "{second}");
+    assert_eq!(render("Unchanged"), second);
+}
+
+#[test]
+fn statusline_reports_cache_write_failures_once_only_in_debug_mode() {
+    let blocked_parent = Fixture::new();
+    blocked_parent.write_file("tmp/ccusage-semaphore", "not a directory");
+    let blocked_file = Fixture::new();
+    blocked_file.create_dir_all("tmp/ccusage-semaphore/session-now.lock");
+    for fixture in [&blocked_parent, &blocked_file] {
+        fixture.write_file("transcript.jsonl", "");
+        let quiet = statusline_output(fixture, "Quiet", &["--cache"]);
+        assert!(String::from_utf8(quiet.stdout).unwrap().contains("Quiet"));
+        assert!(quiet.stderr.is_empty());
+        let debug = statusline_output(fixture, "Debug", &["--cache", "--debug"]);
+        assert!(String::from_utf8(debug.stdout).unwrap().contains("Debug"));
+        let stderr = String::from_utf8(debug.stderr).unwrap();
+        assert_eq!(
+            stderr.matches("could not write statusline cache").count(),
+            1,
+            "{stderr}"
+        );
+        let bypass = statusline_output(fixture, "Bypass", &["--no-cache", "--debug"]);
+        assert!(bypass.stderr.is_empty());
+    }
+}
+
+#[test]
+fn statusline_renders_without_overwriting_another_updater() {
+    let fixture = Fixture::new();
+    let transcript = fixture.write_file("transcript.jsonl", "");
+    let marker = serde_json::json!({
+        "date": "2026-01-01T00:00:00Z",
+        "lastOutput": "",
+        "lastUpdateTime": 0,
+        "transcriptPath": transcript,
+        "transcriptMtime": 0,
+        "isUpdating": true,
+        "pid": std::process::id()
+    })
+    .to_string();
+    let path = fixture.write_file("tmp/ccusage-semaphore/session-now.lock", &marker);
+    let owner = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    owner.try_lock().unwrap();
+    let output = statusline_output(&fixture, "Concurrent", &["--cache", "--debug"]);
+    assert!(
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .contains("Concurrent")
+    );
+    // NOTE(2026-12-25, #2818): Parallel tests can fork with this descriptor open. Closing our copy alone can leave the lock held until exec.
+    owner.unlock().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), marker);
+    assert!(output.stderr.is_empty());
+
+    let refreshed = statusline_output(
+        &fixture,
+        "Refreshed",
+        &["--cache", "--refresh-interval", "600"],
+    );
+    assert!(String::from_utf8_lossy(&refreshed.stdout).contains("Refreshed"));
+    let cached = statusline_output(
+        &fixture,
+        "Cached",
+        &["--cache", "--refresh-interval", "600"],
+    );
+    assert_eq!(cached.stdout, refreshed.stdout);
+}
+
 #[test]
 fn statusline_emits_one_warning_across_repeated_usage_loads() {
     let fixture = Fixture::new();
@@ -874,6 +1128,46 @@ fn claude_sessions_fold_workflow_runs_into_their_parent_session() {
 }
 
 #[test]
+fn no_cost_preserves_projects_named_like_cost_fields() {
+    let fixture = Fixture::new();
+    let names = ["cost", "totalCost", "costUSD", "costPerHour", "storedCost"];
+    for name in names {
+        fixture.write_file(
+            format!("projects/{name}/{name}.jsonl"),
+            usage_line(
+                "2026-09-11T10:00:00Z",
+                name,
+                &format!("msg-{name}"),
+                &format!("req-{name}"),
+                1.0,
+            ),
+        );
+    }
+    let report = |extra: &[&str]| {
+        let mut args = vec![
+            "claude",
+            "daily",
+            "--instances",
+            "--mode",
+            "display",
+            "--offline",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        serde_json::from_str::<serde_json::Value>(&run_ccusage(&fixture, &args, None)).unwrap()
+    };
+    let priced = report(&[]);
+    let hidden = report(&["--no-cost"]);
+    for name in names {
+        let row = &priced["projects"][name][0];
+        let filtered = &hidden["projects"][name][0];
+        assert_eq!(row["totalCost"], 1.0, "{name} in {priced}");
+        assert_eq!(filtered["totalTokens"], 12, "{name} in {hidden}");
+        assert!(filtered.get("totalCost").is_none());
+    }
+}
+
+#[test]
 fn reads_transcripts_below_a_config_directory_named_under_projects() {
     let fixture = Fixture::new();
     let config_dir = fixture.root().join("projects/cfg");
@@ -1050,6 +1344,113 @@ fn claude_command_at_now(fixture: &Fixture) -> std::process::Command {
     command
 }
 
+#[test]
+fn block_window_excludes_future_sessions_from_active_results_even_in_the_same_hour() {
+    let fixture = Fixture::new();
+    fixture.write_file(
+        "projects/a/session.jsonl",
+        [
+            usage_line("2026-09-12T12:00:00.001Z", "session", "a", "req-a", 1.0),
+            usage_line("2026-09-12T20:30:00Z", "session", "b", "req-b", 2.0),
+        ]
+        .join("\n"),
+    );
+    let args = ["claude", "blocks", "--offline", "--json"];
+    let all = run_command(claude_command_at_now(&fixture), &args, None);
+    let all: serde_json::Value = serde_json::from_str(&all).unwrap();
+    let blocks = all["blocks"].as_array().unwrap();
+    assert_eq!(blocks.iter().filter(|b| b["isGap"] == false).count(), 2);
+    assert!(blocks.iter().all(|b| b["isActive"] == false), "{blocks:?}");
+    let active = run_command(
+        claude_command_at_now(&fixture),
+        &[&args[..], &["--active"]].concat(),
+        None,
+    );
+    let active: serde_json::Value = serde_json::from_str(&active).unwrap();
+    assert_eq!(active["blocks"], serde_json::json!([]));
+}
+
+#[test]
+fn block_window_includes_the_first_entry_when_a_short_session_would_already_be_over() {
+    let fixture = Fixture::new();
+    fixture.write_file(
+        "projects/a/session.jsonl",
+        usage_line("2026-09-12T11:53:00Z", "session", "a", "req-a", 1.0),
+    );
+    let args = [
+        "claude",
+        "blocks",
+        "--offline",
+        "--json",
+        "--session-length",
+        "0.25",
+    ];
+    let output = run_command(claude_command_at_now(&fixture), &args, None);
+    let report: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let block = &report["blocks"][0];
+    assert_eq!(block["isActive"], true, "{block}");
+    assert_eq!(block["startTime"], "2026-09-12T11:53:00.000Z");
+    assert_eq!(block["endTime"], "2026-09-12T12:08:00.000Z");
+}
+
+#[test]
+fn no_cost_hides_active_block_rates_and_projections_but_keeps_token_rates() {
+    let fixture = Fixture::new();
+    fixture.write_file(
+        "projects/demo/session.jsonl",
+        [
+            usage_line("2026-09-12T10:00:00Z", "session", "msg-1", "req-1", 1.0),
+            usage_line("2026-09-12T11:00:00Z", "session", "msg-2", "req-2", 2.0),
+        ]
+        .join("\n"),
+    );
+    let report = |extra: &[&str]| {
+        let mut command = support::hermetic_command_with_tools(fixture.root(), &["jq"]);
+        command
+            .env("CLAUDE_CONFIG_DIR", fixture.root())
+            .env("CCUSAGE_TEST_NOW", NOW);
+        let mut args = vec![
+            "claude",
+            "blocks",
+            "--active",
+            "--mode",
+            "display",
+            "--offline",
+            "--timezone",
+            "UTC",
+        ];
+        args.extend_from_slice(extra);
+        let output = run_command(command, &args, None);
+        serde_json::from_str::<serde_json::Value>(&output).unwrap()
+    };
+    let priced = report(&["--json"]);
+    let hidden = report(&["--no-cost", "--json"]);
+    assert_eq!(
+        report(&[
+            "--no-cost",
+            "--jq",
+            ".blocks[0].burnRate | has(\"costPerHour\")"
+        ]),
+        false
+    );
+    let block = &priced["blocks"][0];
+    let redacted = &hidden["blocks"][0];
+    assert_eq!(block["costUSD"], 3);
+    assert_eq!(block["burnRate"]["costPerHour"], 3.0);
+    assert_eq!(block["projection"]["totalCost"], 12.0);
+    for path in ["/costUSD", "/projection/totalCost", "/burnRate/costPerHour"] {
+        assert!(redacted.pointer(path).is_none(), "{path} in {hidden}");
+    }
+    for path in ["/burnRate/tokensPerMinute", "/projection/totalTokens"] {
+        assert!(
+            block
+                .pointer(path)
+                .is_some_and(serde_json::Value::is_number)
+        );
+        assert_eq!(redacted.pointer(path), block.pointer(path));
+    }
+}
+
 const STATUSLINE_ARGS: [&str; 7] = [
     "statusline",
     "--offline",
@@ -1123,6 +1524,53 @@ fn bounded_unified_reports_still_detect_claude_with_only_stale_files() {
         None,
     );
     assert!(output.contains("Detected: Claude"), "{output}");
+}
+
+#[test]
+fn a_future_window_outside_the_clock_range_cannot_hide_the_active_block() {
+    let fixture = Fixture::new();
+    let future = "9999-12-30T21:00:00.000Z";
+    let transcript = fixture.write_file(
+        "projects/project-a/session-now.jsonl",
+        [
+            usage_line(
+                "2026-09-12T11:00:00.000Z",
+                "session-now",
+                "now",
+                "req-1",
+                1.0,
+            ),
+            usage_line(
+                "2026-09-12T12:30:00.000Z",
+                "session-now",
+                "later",
+                "req-3",
+                2.0,
+            ),
+            usage_line(future, "session-now", "future", "req-2", 9.0),
+        ]
+        .join("\n"),
+    );
+    let hook = statusline_hook("session-now", &transcript);
+    for source in ["cc", "ccusage", "both", "auto"] {
+        let mut args = STATUSLINE_ARGS;
+        args[4] = source;
+        let output = run_command(claude_command_at_now(&fixture), &args, Some(&hook));
+        assert!(
+            output.contains("$3.00 today / $3.00 block (4h 0m left)"),
+            "{source}: {output}"
+        );
+    }
+
+    let report = claude_command_at_now(&fixture)
+        .args(["claude", "blocks", "--offline", "--json"])
+        .output()
+        .unwrap();
+    assert!(!report.status.success());
+    assert!(report.stdout.is_empty());
+    let error = String::from_utf8_lossy(&report.stderr);
+    assert!(error.contains(future), "{error}");
+    assert!(error.contains("18000000 ms"), "{error}");
 }
 
 #[test]
@@ -1576,6 +2024,7 @@ fn auto_mode_breakdowns_report_the_stored_part_of_cost() {
     };
     let reports = [
         (&["claude", "daily"][..], "/daily/0/modelBreakdowns/0"),
+        (&["claude", "weekly"][..], "/weekly/0/modelBreakdowns/0"),
         (&["claude", "session"][..], "/sessions/0/modelBreakdowns/0"),
         (
             &["claude", "session", "--id", "session-a"][..],
@@ -1609,6 +2058,7 @@ fn auto_mode_breakdowns_report_the_stored_part_of_cost() {
             .chain(["--no-cost"])
             .collect::<Vec<_>>();
         let stripped = breakdown(&args, pointer);
+        assert!(stripped.get("cost").is_none(), "{args:?}: {stripped}");
         assert!(stripped.get("storedCost").is_none(), "{args:?}: {stripped}");
     }
 }
@@ -2322,7 +2772,19 @@ fn colored_blocks_right_align_assumptions_like_plain_blocks() {
 fn blocks_reject_unrepresentable_session_lengths() {
     let fixture = Fixture::new();
     write_two_model_session(&fixture);
-    for value in ["NaN", "inf", "1e300"] {
+    for (value, reason) in [
+        ("NaN", "Session length"),
+        ("inf", "Session length"),
+        ("1e300", "Session length"),
+        (
+            "2562047788015",
+            "block end outside the supported timestamp range",
+        ),
+        (
+            "100000000",
+            "block end outside the supported timestamp range",
+        ),
+    ] {
         let output = claude_command(&fixture)
             .args([
                 "claude",
@@ -2335,7 +2797,11 @@ fn blocks_reject_unrepresentable_session_lengths() {
             .output()
             .unwrap();
         assert!(!output.status.success(), "accepted {value}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Session length"));
+        assert!(output.stdout.is_empty(), "partial output for {value}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{value}"
+        );
     }
 }
 

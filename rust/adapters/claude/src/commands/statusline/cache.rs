@@ -1,16 +1,21 @@
 use std::{
     env, fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use ccusage_adapter_common::units::read_json;
-use ccusage_core::{TimestampMs, format_rfc3339_millis};
+use ccusage_adapter_common::units::{decode_json, read_json};
+use ccusage_core::{Diagnostics, TimestampMs, format_rfc3339_millis, write_atomically};
 use serde::{Deserialize, Serialize};
 
-use super::StatuslineHook;
+use super::{StatuslineArgs, StatuslineHook};
+use decision::{CacheDecision, decide};
 
-#[derive(Debug, Deserialize, Serialize)]
+mod decision;
+mod session;
+
+#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct StatuslineCache {
     pub(super) date: String,
     #[serde(rename = "lastOutput")]
@@ -20,67 +25,54 @@ pub(super) struct StatuslineCache {
     #[serde(rename = "transcriptPath")]
     pub(super) transcript_path: String,
     #[serde(rename = "transcriptMtime")]
-    pub(super) transcript_mtime: u64,
+    pub(super) transcript_mtime: Option<i64>,
+    #[serde(rename = "transcriptMtimeSubmsNanos")]
+    pub(super) transcript_mtime_subms_nanos: Option<u32>,
     #[serde(rename = "isUpdating", default)]
     pub(super) is_updating: bool,
     pub(super) pid: Option<u32>,
 }
 
 impl StatuslineCache {
-    pub(super) fn completed(
+    fn completed(
         hook: &StatuslineHook,
         last_output: String,
-        transcript_mtime: u64,
+        mtime: Option<(i64, u32)>,
         last_update_time: u64,
     ) -> Self {
+        let (transcript_mtime, transcript_mtime_subms_nanos) = mtime.unzip();
         Self {
             date: format_cache_date(last_update_time),
             last_output,
             last_update_time,
             transcript_path: hook.transcript_path.clone(),
             transcript_mtime,
+            transcript_mtime_subms_nanos,
             is_updating: false,
             pid: None,
-        }
-    }
-
-    fn updating(hook: &StatuslineHook, transcript_mtime: u64, previous: Option<&Self>) -> Self {
-        let now = now_millis();
-        Self {
-            date: format_cache_date(now),
-            last_output: previous
-                .map(|cache| cache.last_output.clone())
-                .unwrap_or_default(),
-            last_update_time: previous
-                .map(|cache| cache.last_update_time)
-                .unwrap_or_default(),
-            transcript_path: hook.transcript_path.clone(),
-            transcript_mtime,
-            is_updating: true,
-            pid: Some(std::process::id()),
         }
     }
 }
 
 pub(super) fn cached_statusline_output(
     cache: &StatuslineCache,
-    current_mtime: u64,
+    current_mtime: Option<(i64, u32)>,
     now: u64,
     refresh_interval: u64,
 ) -> Option<&str> {
-    if cache.last_output.is_empty() {
-        return None;
+    match decide(
+        !cache.last_output.is_empty(),
+        cache.last_update_time,
+        now,
+        refresh_interval,
+        (cache.transcript_mtime, cache.transcript_mtime_subms_nanos) != current_mtime.unzip(),
+        cache.is_updating,
+        cache.pid,
+    ) {
+        CacheDecision::Reuse => Some(&cache.last_output),
+        CacheDecision::Refresh => None,
+        CacheDecision::CheckOwner(pid) => process_is_alive(pid).then_some(&cache.last_output),
     }
-    let expired =
-        now.saturating_sub(cache.last_update_time) >= refresh_interval.saturating_mul(1000);
-    let file_modified = cache.transcript_mtime != current_mtime;
-    if expired || file_modified {
-        if cache.is_updating && cache.pid.is_some_and(process_is_alive) {
-            return Some(cache.last_output.as_str());
-        }
-        return None;
-    }
-    Some(cache.last_output.as_str())
 }
 
 #[cfg(unix)]
@@ -96,56 +88,256 @@ pub(super) fn process_is_alive(pid: u32) -> bool {
     pid == std::process::id()
 }
 
-pub(super) fn statusline_cache_path(session_id: &str) -> PathBuf {
-    env::temp_dir()
-        .join("ccusage-semaphore")
-        .join(format!("{session_id}.lock"))
+pub(super) enum CacheAccess<'a> {
+    Reuse(String),
+    Render(Option<CacheUpdate<'a>>),
 }
 
-pub(super) fn read_statusline_cache(path: &Path) -> Option<StatuslineCache> {
-    read_json(path).ok()
+struct CacheFile<'a> {
+    path: PathBuf,
+    hook: &'a StatuslineHook,
+    transcript_mtime: Option<(i64, u32)>,
+    previous: Option<StatuslineCache>,
 }
 
-pub(super) fn write_statusline_cache(path: &Path, cache: StatuslineCache) {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+impl<'a> CacheFile<'a> {
+    fn cached_output(&self, refresh_interval: u64) -> Option<&str> {
+        let previous = self.previous.as_ref()?;
+        if previous.transcript_path != self.hook.transcript_path {
+            return None;
+        }
+        cached_statusline_output(
+            previous,
+            self.transcript_mtime,
+            now_millis(),
+            refresh_interval,
+        )
     }
-    if let Ok(bytes) = serde_json::to_vec(&cache) {
-        let _ = fs::write(path, bytes);
+
+    fn begin_update(self, diagnostics: &Diagnostics) -> CacheAccess<'a> {
+        match self.lock_if_unchanged() {
+            Ok(Some(locks)) => CacheAccess::Render(Some(CacheUpdate {
+                path: self.path,
+                hook: self.hook,
+                transcript_mtime: self.transcript_mtime,
+                locks,
+            })),
+            Ok(None) => CacheAccess::Render(None),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => match self.previous {
+                Some(previous)
+                    if previous.transcript_path == self.hook.transcript_path
+                        && !previous.last_output.is_empty() =>
+                {
+                    CacheAccess::Reuse(previous.last_output)
+                }
+                _ => CacheAccess::Render(None),
+            },
+            Err(error) => {
+                write_error(diagnostics, &self.path, error);
+                CacheAccess::Render(None)
+            }
+        }
+    }
+
+    fn lock_if_unchanged(&self) -> io::Result<Option<Locks>> {
+        let writer = self.path.with_extension("writer");
+        regular_or_absent(&writer)?;
+        let writer = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(writer)?;
+        writer.try_lock()?;
+        let mut locks = Locks {
+            writer,
+            legacy: None,
+        };
+        let current = match fs::File::options().read(true).write(true).open(&self.path) {
+            Ok(mut file) => {
+                // NOTE(2026-12-25, #2839): An exclusive Windows lock stops readers from reusing the last output during a render. A shared lock still excludes legacy writers.
+                #[cfg(windows)]
+                file.try_lock_shared()?;
+                #[cfg(not(windows))]
+                file.try_lock()?;
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes)?;
+                locks.legacy = Some(file);
+                decode_json::<StatuslineCache>(&bytes).ok()
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        };
+        Ok((current == self.previous).then_some(locks))
     }
 }
 
-pub(super) fn mark_statusline_cache_updating(
-    path: &Path,
-    hook: &StatuslineHook,
-    transcript_mtime: u64,
-    previous: Option<&StatuslineCache>,
-) {
-    write_statusline_cache(
+fn regular_or_absent(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(()),
+        Ok(_) => Err(io::ErrorKind::InvalidInput.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn ensure_directory(parent: &Path) -> io::Result<fs::Metadata> {
+    let meta = match fs::symlink_metadata(parent) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            if let Err(error) = builder.create(parent)
+                && error.kind() != io::ErrorKind::AlreadyExists
+            {
+                return Err(error);
+            }
+            fs::symlink_metadata(parent)?
+        }
+        result => result?,
+    };
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(meta)
+}
+
+fn cache_directory() -> io::Result<PathBuf> {
+    let parent = env::temp_dir().join("ccusage-semaphore");
+    #[cfg(not(unix))]
+    ensure_directory(&parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let meta = ensure_directory(&parent)?;
+        let owner = rustix::process::geteuid().as_raw();
+        if meta.uid() != owner || meta.mode() & 0o022 != 0 {
+            // NOTE(2026-12-25): Old entries and open writer handles survive a permission change. A fresh directory isolates the upgraded cache.
+            let private = parent.with_file_name(format!("ccusage-semaphore-{owner}"));
+            let checked = ensure_directory(&private)?;
+            if checked.uid() != owner || checked.mode() & 0o077 != 0 {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            return Ok(private);
+        }
+        if meta.mode() & 0o077 != 0 {
+            let directory = fs::File::open(&parent)?;
+            let opened = directory.metadata()?;
+            if !opened.is_dir()
+                || opened.uid() != owner
+                || (opened.dev(), opened.ino()) != (meta.dev(), meta.ino())
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            directory.set_permissions(fs::Permissions::from_mode(opened.mode() & 0o700))?;
+        }
+    }
+    Ok(parent)
+}
+
+pub(super) fn access<'a>(
+    hook: &'a StatuslineHook,
+    args: &StatuslineArgs,
+    diagnostics: &Diagnostics,
+) -> CacheAccess<'a> {
+    if !args.cache || !session::session_name(hook.session_id.as_bytes()) {
+        return CacheAccess::Render(None);
+    }
+    #[cfg(windows)]
+    if session::windows_device(&hook.session_id) {
+        return CacheAccess::Render(None);
+    }
+    let dir = match cache_directory() {
+        Ok(dir) => dir,
+        Err(error) => {
+            write_error(
+                diagnostics,
+                &env::temp_dir().join("ccusage-semaphore"),
+                error,
+            );
+            return CacheAccess::Render(None);
+        }
+    };
+    let path = dir.join(format!("{}.lock", hook.session_id));
+    if let Err(error) = regular_or_absent(&path) {
+        write_error(diagnostics, &path, error);
+        return CacheAccess::Render(None);
+    }
+    let cache = CacheFile {
+        previous: read_json(&path).ok(),
         path,
-        StatuslineCache::updating(hook, transcript_mtime, previous),
+        hook,
+        transcript_mtime: transcript_mtime(Path::new(&hook.transcript_path)),
+    };
+    if let Some(output) = cache.cached_output(args.refresh_interval) {
+        return CacheAccess::Reuse(output.to_owned());
+    }
+    cache.begin_update(diagnostics)
+}
+
+fn write_error(diagnostics: &Diagnostics, path: &Path, error: io::Error) {
+    diagnostics.debug_note(
+        path,
+        format!(
+            "claude: could not write statusline cache ({})",
+            error.kind()
+        ),
     );
 }
 
-pub(super) fn release_statusline_cache(path: &Path) {
-    if let Some(mut cache) = read_statusline_cache(path) {
-        cache.is_updating = false;
-        cache.pid = None;
-        write_statusline_cache(path, cache);
+struct Locks {
+    writer: fs::File,
+    legacy: Option<fs::File>,
+}
+
+impl Drop for Locks {
+    fn drop(&mut self) {
+        if let Some(file) = &self.legacy {
+            let _ = file.unlock();
+        }
+        let _ = self.writer.unlock();
     }
 }
 
-pub(super) fn transcript_mtime_ms(path: &Path) -> Option<u64> {
-    fs::metadata(path)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+pub(super) struct CacheUpdate<'a> {
+    path: PathBuf,
+    hook: &'a StatuslineHook,
+    transcript_mtime: Option<(i64, u32)>,
+    locks: Locks,
 }
 
-pub(super) fn now_millis() -> u64 {
+impl CacheUpdate<'_> {
+    pub(super) fn complete(mut self, statusline: String, diagnostics: &Diagnostics) {
+        let entry =
+            StatuslineCache::completed(self.hook, statusline, self.transcript_mtime, now_millis());
+        if let Err(error) = self.locks.publish(&self.path, &entry) {
+            write_error(diagnostics, &self.path, error);
+        }
+    }
+}
+
+impl Locks {
+    fn publish(&mut self, path: &Path, entry: &StatuslineCache) -> io::Result<()> {
+        let bytes = serde_json::to_vec(entry)?;
+        // NOTE(2026-12-25, #2839): Windows filesystems without POSIX rename semantics cannot replace an open target. The separate writer lock still serializes publishers.
+        #[cfg(windows)]
+        drop(self.legacy.take());
+        write_atomically(path, &bytes)
+    }
+}
+
+fn transcript_mtime(path: &Path) -> Option<(i64, u32)> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let nanos = jiff::Timestamp::try_from(modified).ok()?.as_nanosecond();
+    let millis = nanos.div_euclid(1_000_000).try_into().ok()?;
+    let subms_nanos = nanos.rem_euclid(1_000_000).try_into().ok()?;
+    Some((millis, subms_nanos))
+}
+
+fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -157,4 +349,144 @@ fn format_cache_date(millis: u64) -> String {
     format_rfc3339_millis(TimestampMs::from_millis(
         i64::try_from(millis).unwrap_or(i64::MAX),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ccusage_test_support::Fixture;
+
+    fn hook() -> StatuslineHook {
+        serde_json::from_str(
+            r#"{"session_id":"session","transcript_path":"session.jsonl","model":{"display_name":"Claude"}}"#,
+        ).unwrap()
+    }
+
+    fn read_cache<'a>(path: &Path, hook: &'a StatuslineHook) -> CacheFile<'a> {
+        CacheFile {
+            path: path.to_owned(),
+            hook,
+            transcript_mtime: Some((20, 200)),
+            previous: read_json(path).ok(),
+        }
+    }
+
+    #[test]
+    fn an_interrupted_update_keeps_the_timestamp_of_the_output_it_carries() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.lock");
+        let hook = hook();
+        let first = StatuslineCache::completed(&hook, "first".to_string(), Some((20, 100)), 1000);
+        fs::write(&path, serde_json::to_vec(&first).unwrap()).unwrap();
+        let cache = read_cache(&path, &hook);
+        let mut different = self::hook();
+        different.transcript_path = "other.jsonl".to_string();
+        let mut foreign = read_cache(&path, &different);
+        foreign.transcript_mtime = Some((20, 100));
+        assert!(foreign.cached_output(u64::MAX).is_none());
+        let diagnostics = Diagnostics::new("claude");
+        let CacheAccess::Render(Some(update)) = cache.begin_update(&diagnostics) else {
+            panic!("first writer must acquire the update");
+        };
+        assert!(matches!(
+            foreign.begin_update(&diagnostics),
+            CacheAccess::Render(None)
+        ));
+        assert!(
+            matches!(read_cache(&path, &hook).begin_update(&diagnostics), CacheAccess::Reuse(output) if output == "first")
+        );
+        drop(update);
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            serde_json::to_vec(&first).unwrap()
+        );
+        let saved: StatuslineCache = read_json(&path).unwrap();
+        assert_eq!(
+            cached_statusline_output(&saved, Some((20, 200)), 1001, 600),
+            None
+        );
+    }
+
+    #[test]
+    fn a_millisecond_only_cache_entry_needs_one_refresh_even_at_an_exact_millisecond() {
+        let old: StatuslineCache = serde_json::from_str(
+            r#"{"date":"","lastOutput":"old","lastUpdateTime":1000,"transcriptPath":"session.jsonl","transcriptMtime":20}"#,
+        )
+        .unwrap();
+        let mtime = Some((20, 0));
+        assert_eq!(cached_statusline_output(&old, mtime, 1001, 600), None);
+        assert_eq!(cached_statusline_output(&old, None, 1001, 600), None);
+        let new = StatuslineCache::completed(&hook(), "new".to_string(), mtime, 1001);
+        assert_eq!(
+            cached_statusline_output(&new, mtime, 1002, 600),
+            Some("new")
+        );
+    }
+
+    #[test]
+    fn the_writer_lock_outlives_replacement_of_the_legacy_target() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.lock");
+        let hook = hook();
+        let entry = StatuslineCache::completed(&hook, "old".to_owned(), Some((20, 100)), 1000);
+        fs::write(&path, serde_json::to_vec(&entry).unwrap()).unwrap();
+        let mut locks = read_cache(&path, &hook)
+            .lock_if_unchanged()
+            .unwrap()
+            .unwrap();
+        assert!(locks.legacy.is_some());
+        let fresh = StatuslineCache::completed(&hook, "fresh".to_owned(), Some((20, 200)), 1200);
+        locks.publish(&path, &fresh).unwrap();
+        assert_eq!(locks.legacy.is_none(), cfg!(windows));
+        let writer = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(path.with_extension("writer"))
+            .unwrap();
+        assert!(matches!(
+            writer.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(locks);
+        writer.try_lock().unwrap();
+        assert_eq!(read_cache(&path, &hook).previous.unwrap(), fresh);
+    }
+
+    #[test]
+    fn a_refresh_replaces_an_existing_entry() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.lock");
+        let hook = hook();
+        let diagnostics = Diagnostics::new("claude");
+        for output in ["first", "second"] {
+            let CacheAccess::Render(Some(update)) =
+                read_cache(&path, &hook).begin_update(&diagnostics)
+            else {
+                panic!("uncontended refresh must acquire the writer lock");
+            };
+            update.complete(output.to_owned(), &diagnostics);
+            assert_eq!(read_cache(&path, &hook).cached_output(600), Some(output));
+        }
+    }
+
+    #[test]
+    fn a_late_writer_preserves_an_update_completed_since_its_read() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.lock");
+        let hook = hook();
+        let diagnostics = Diagnostics::new("claude");
+        let late = read_cache(&path, &hook);
+        let CacheAccess::Render(Some(other)) = read_cache(&path, &hook).begin_update(&diagnostics)
+        else {
+            panic!("uncontended writer must acquire the update");
+        };
+        other.complete("newer".to_string(), &diagnostics);
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(matches!(
+            late.begin_update(&diagnostics),
+            CacheAccess::Render(None)
+        ));
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+        assert_eq!(read_cache(&path, &hook).cached_output(600), Some("newer"));
+    }
 }

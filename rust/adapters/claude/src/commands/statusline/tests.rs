@@ -8,7 +8,7 @@ use ccusage_core::cli::{Command, PricingOverride};
 use ccusage_test_support::{Environment, fs_fixture};
 
 use super::block::{BlockAnchor, statusline_block_anchor, statusline_block_shared};
-use super::cache::process_is_alive;
+use super::cache::{StatuslineCache, cached_statusline_output, process_is_alive};
 use super::context::statusline_context_color;
 use super::*;
 
@@ -25,7 +25,7 @@ fn transcript_context_uses_the_latest_usage_with_escaped_json_keys() {
     );
 
     let context =
-        calculate_context_tokens_from_transcript(&transcript, None, true, &SharedArgs::default())
+        calculate_context_tokens_from_transcript(&transcript, None, &SharedArgs::default())
             .unwrap();
 
     assert_eq!(context.total_input_tokens, 23);
@@ -113,7 +113,7 @@ fn statusline_invocation_passes_config_pricing_overrides_to_cost_loading() {
             }),
             effort: None,
         };
-        let output = render_statusline(&hook, &args, &shared, &Diagnostics::new("claude")).unwrap();
+        let output = render_statusline(&hook, &args, &shared, &Diagnostics::new("claude"));
         assert!(output.contains("💰 $0.40 session"), "{output}");
     })
 }
@@ -132,7 +132,6 @@ fn calculates_context_tokens_from_latest_assistant_transcript_line() {
     let context = calculate_context_tokens_from_transcript(
         &fixture.path("transcript.jsonl"),
         None,
-        true,
         &SharedArgs::default(),
     )
     .unwrap();
@@ -148,7 +147,10 @@ fn uses_model_context_limit_for_transcript_context_tokens() {
         "transcript.jsonl": r#"{"type":"assistant","message":{"usage":{"input_tokens":1000}}}"#,
     });
 
-    let mut shared = SharedArgs::default();
+    let mut shared = SharedArgs {
+        offline: true,
+        ..SharedArgs::default()
+    };
     shared.pricing_overrides.insert(
         "test-model-context-limit".to_string(),
         PricingOverride {
@@ -160,7 +162,6 @@ fn uses_model_context_limit_for_transcript_context_tokens() {
     let context = calculate_context_tokens_from_transcript(
         &fixture.path("transcript.jsonl"),
         Some("test-model-context-limit"),
-        true,
         &shared,
     )
     .unwrap();
@@ -176,11 +177,13 @@ fn pricing_92_rate_only_override_keeps_the_statusline_context_limit() {
         "transcript.jsonl": r#"{"type":"assistant","message":{"usage":{"input_tokens":1000}}}"#,
     });
     let model = "claude-opus-4-8";
-    let mut shared = SharedArgs::default();
+    let mut shared = SharedArgs {
+        offline: true,
+        ..SharedArgs::default()
+    };
     let base = calculate_context_tokens_from_transcript(
         &fixture.path("transcript.jsonl"),
         Some(model),
-        true,
         &shared,
     )
     .unwrap();
@@ -195,7 +198,6 @@ fn pricing_92_rate_only_override_keeps_the_statusline_context_limit() {
     let overridden = calculate_context_tokens_from_transcript(
         &fixture.path("transcript.jsonl"),
         Some(model),
-        true,
         &shared,
     )
     .unwrap();
@@ -338,13 +340,14 @@ fn reuses_statusline_cache_while_fresh_and_transcript_unchanged() {
         last_output: "cached status".to_string(),
         last_update_time: 10_000,
         transcript_path: "/tmp/transcript.jsonl".to_string(),
-        transcript_mtime: 123,
+        transcript_mtime: Some(123),
+        transcript_mtime_subms_nanos: Some(0),
         is_updating: false,
         pid: None,
     };
 
     assert_eq!(
-        cached_statusline_output(&cache, 123, 10_500, 1),
+        cached_statusline_output(&cache, Some((123, 0)), 10_500, 1),
         Some("cached status")
     );
 }
@@ -356,12 +359,16 @@ fn invalidates_statusline_cache_when_transcript_changes() {
         last_output: "cached status".to_string(),
         last_update_time: 10_000,
         transcript_path: "/tmp/transcript.jsonl".to_string(),
-        transcript_mtime: 123,
+        transcript_mtime: Some(123),
+        transcript_mtime_subms_nanos: Some(0),
         is_updating: false,
         pid: None,
     };
 
-    assert_eq!(cached_statusline_output(&cache, 456, 10_500, 1), None);
+    assert_eq!(
+        cached_statusline_output(&cache, Some((456, 0)), 10_500, 1),
+        None
+    );
 }
 
 #[test]
@@ -371,13 +378,14 @@ fn returns_stale_statusline_cache_while_live_process_is_updating() {
         last_output: "stale status".to_string(),
         last_update_time: 10_000,
         transcript_path: "/tmp/transcript.jsonl".to_string(),
-        transcript_mtime: 123,
+        transcript_mtime: Some(123),
+        transcript_mtime_subms_nanos: Some(0),
         is_updating: true,
         pid: Some(std::process::id()),
     };
 
     assert_eq!(
-        cached_statusline_output(&cache, 456, 20_000, 1),
+        cached_statusline_output(&cache, Some((456, 0)), 20_000, 1),
         Some("stale status")
     );
 }
