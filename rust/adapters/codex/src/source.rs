@@ -95,9 +95,16 @@ pub fn unified_row_from_group(
                 usage.usage.cached_input_tokens,
                 usage.usage.cache_creation_tokens,
             );
+            let missing_pricing =
+                mode != CostMode::Display && codex_model_missing_pricing(model, usage, pricing);
             ModelBreakdown {
                 model_name: if split {
-                    serde_json::to_string(&(paid.then_some("chatgpt-plan"), model, "estimate"))
+                    let basis = if missing_pricing {
+                        "unpriced"
+                    } else {
+                        "estimate"
+                    };
+                    serde_json::to_string(&(paid.then_some("chatgpt-plan"), model, basis))
                         .unwrap_or_else(|_| model.clone())
                 } else {
                     model.clone()
@@ -109,8 +116,7 @@ pub fn unified_row_from_group(
                 cache_creation_1h_tokens: None,
                 extra_total_tokens: 0,
                 cost: calculate_codex_model_cost(model, usage, pricing, speed),
-                missing_pricing: mode != CostMode::Display
-                    && codex_model_missing_pricing(model, usage, pricing),
+                missing_pricing,
                 estimated_pricing: mode != CostMode::Display
                     && codex_model_estimated(model, pricing),
                 stored_cost: None,
@@ -249,7 +255,57 @@ mod diagnostic_tests {
                     (row.input_tokens == 72000).then_some("chatgpt-plan")
                 );
                 assert!(!row.missing_pricing);
+                assert_eq!(key[2], "estimate");
             }
+        });
+    }
+
+    #[test]
+    fn billing_keys_name_unpriced_models_and_every_paid_plan() {
+        ccusage_test_support::install_pricing_snapshots();
+        let fixture = Fixture::new();
+        for plan in ["go", "prolite", "promax", "free"] {
+            let record = serde_json::json!({
+                "timestamp":"2026-12-13T00:00:01Z","type":"event_msg",
+                "payload":{"type":"token_count","rate_limits":{"plan_type":plan},
+                "info":{"model":format!("zz-no-price-{plan}"),"last_token_usage":{
+                    "input_tokens":100,"output_tokens":10,"total_tokens":110}}}
+            });
+            fixture.write_file(format!("sessions/{plan}.jsonl"), record.to_string());
+        }
+        Environment::with_vars([
+            ("CODEX_HOME", Some(fixture.root().into())),
+            ("CCUSAGE_BILLING_GROUPS", Some("v1".into())),
+        ])
+        .run(|| {
+            let rows = unified_codex_rows(
+                &SharedArgs {
+                    offline: true,
+                    ..Default::default()
+                },
+                AgentReportKind::Daily,
+            );
+            let mut keys = rows[0]
+                .model_breakdowns
+                .iter()
+                .map(|row| serde_json::from_str::<serde_json::Value>(&row.model_name).unwrap())
+                .map(|key| (key[1].to_string(), key[0].is_string(), key[2].to_string()))
+                .collect::<Vec<_>>();
+            keys.sort();
+            let expected = [
+                ("free", false),
+                ("go", true),
+                ("prolite", true),
+                ("promax", true),
+            ]
+            .map(|(plan, paid)| {
+                (
+                    format!("\"zz-no-price-{plan}\""),
+                    paid,
+                    "\"unpriced\"".to_string(),
+                )
+            });
+            assert_eq!(keys, expected);
         });
     }
 

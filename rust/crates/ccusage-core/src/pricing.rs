@@ -17,10 +17,11 @@ mod fetch;
 pub use fetch::{JsonFetcher, set_json_fetcher};
 use fetch::{fetch_pricing_json, models_dev_pricing};
 mod keys;
+pub use keys::unlabeled_model;
 use keys::{
     alternate_spellings, dash_pricing_key_separators, is_pricing_key_separator, last_segment,
     matches_model_suffix, model_without_date_suffix, names_pricing_key, normalized_pricing_key,
-    pricing_alias, pricing_key_matches, unlabeled_model, with_names,
+    pricing_alias, pricing_key_matches, with_names,
 };
 mod litellm;
 mod models_dev;

@@ -118,10 +118,13 @@ runs. Entries for deleted logs are never consulted during discovery.
 
 ### Missing prices
 
-The route-specific fallback runs only after normal price resolution misses.
-Neuralwatt Flash 1214 and Flex use the USD list prices from the matching
-`/v1/models` records (2026-12-19), not an energy charge or an invoice.
-A cache write with no published rate keeps the request unpriced.
+Neuralwatt requests for DeepSeek V4.1 Flash (plain, 1214 and Flex) and GLM 5.3
+use the USD list prices from the matching `/v1/models` records (2026-12-26),
+not an energy charge or an invoice. A catalogue row for the bare model name or
+for another host is not Neuralwatt's price, so it does not replace them. A `neuralwatt/<model>` row
+and a configured price do. A request with a cache write, which has no published
+rate, keeps the normal resolution. Every other route-specific fallback runs
+only after normal price resolution misses.
 See https://neuralwatt.com/models/deepseek-v4.1-flash and
 https://docs.neuralwatt.com/quickstart. Local routes have no external API
 charge. Zero-priced previews are restricted to the recorded gateway,

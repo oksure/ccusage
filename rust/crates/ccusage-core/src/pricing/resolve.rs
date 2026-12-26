@@ -972,10 +972,21 @@ impl PricingMap {
         winner.map(|(_, found)| found)
     }
 
-    pub(super) fn has_user_override(&self, model: &str) -> bool {
+    /// Whether a configured price applies to `model`, as opposed to a catalogue
+    /// row that merely shares its name.
+    pub fn has_user_override(&self, model: &str) -> bool {
         self.overrides
             .label_id(model, &Candidate::default())
             .is_some()
+    }
+
+    /// Whether the catalogue lists `model` under this very name. A lookup can
+    /// also answer from another provider's row that shares the last segment.
+    pub fn has_row_named(&self, model: &str) -> bool {
+        self.identity_hit(model, Lookup::Pricing, false, &|| {
+            self.available_models_dev()
+        })
+        .is_some()
     }
 
     pub fn context_limit(&self, model: &str) -> Option<u64> {

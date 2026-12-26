@@ -25,7 +25,8 @@ pub(super) fn alternate_spellings(model: &str) -> impl Iterator<Item = Cow<'stat
         .chain(pricing_alias(model).map(Cow::Borrowed))
 }
 
-pub(super) fn unlabeled_model(label: &str) -> &str {
+/// The model behind an agent label such as `[pi] <model>`.
+pub fn unlabeled_model(label: &str) -> &str {
     label
         .strip_prefix('[')
         .and_then(|label| label.split_once("] "))

@@ -557,24 +557,50 @@ fn route_fallback(entry: &DshUsageEntry) -> Option<f64> {
     match (provider, entry.model.as_str()) {
         ("local", "qwen3.8-27b-gsds" | "qwen3.8-flash-next-uncensored")
         | ("llmgw-gsds", "flash-next") => Some(0.0),
-        // /v1/models, 2026-12-19. Listed rates only, not energy billing.
-        ("neuralwatt", "deepseek-v4.1-flash-1214" | "deepseek-v4.1-flash-flex")
-            if entry.usage.cache_creation_input_tokens == 0 =>
-        {
-            let (input, cached, output) = if entry.model.ends_with("-flex") {
-                (0.0975, 0.00975, 0.39)
-            } else {
-                (0.15, 0.015, 0.60)
-            };
-            Some(
-                (entry.usage.input_tokens as f64 * input
-                    + entry.usage.cache_read_input_tokens as f64 * cached
-                    + entry.usage.output_tokens as f64 * output)
-                    / 1_000_000.0,
-            )
-        }
         _ => None,
     }
+}
+
+// USD per million input, cached input and output tokens from Neuralwatt's
+// /v1/models, 2026-12-26. Listed rates only, not energy billing.
+fn neuralwatt_list_cost(entry: &DshUsageEntry) -> Option<f64> {
+    if entry.provider.as_deref() != Some("neuralwatt")
+        || entry.usage.cache_creation_input_tokens != 0
+    {
+        return None;
+    }
+    let (input, cached, output) = match entry.model.as_str() {
+        "deepseek-v4.1-flash" | "deepseek-v4.1-flash-1214" => (0.15, 0.015, 0.60),
+        "deepseek-v4.1-flash-flex" => (0.0975, 0.00975, 0.39),
+        "glm-5.3" => (1.45, 0.145, 4.50),
+        _ => return None,
+    };
+    Some(
+        (entry.usage.input_tokens as f64 * input
+            + entry.usage.cache_read_input_tokens as f64 * cached
+            + entry.usage.output_tokens as f64 * output)
+            / 1_000_000.0,
+    )
+}
+
+// The catalogue answers a host it does not list from another host's row for the
+// same model, so the serving host's own list price outranks that answer. A row
+// for this very host and a configured price stay ahead of the list price.
+fn route_price(
+    entry: &DshUsageEntry,
+    missing_pricing: bool,
+    candidates: &[(&str, MatchKind)],
+    pricing: PriceTable<'_>,
+) -> Option<f64> {
+    let map = pricing.as_map()?;
+    if let Some(cost) = neuralwatt_list_cost(entry)
+        && !candidates.iter().any(|(name, _)| {
+            map.has_user_override(name) || (*name != entry.model && map.has_row_named(name))
+        })
+    {
+        return Some(cost);
+    }
+    missing_pricing.then(|| route_fallback(entry)).flatten()
 }
 
 pub(super) fn dsh_entry_to_loaded(
@@ -604,11 +630,7 @@ pub(super) fn dsh_entry_to_loaded(
         timestamp: Some(entry.timestamp),
     };
     let priced = price_entry_for_provider(entry_pricing, entry.provider.as_deref(), pricing);
-    let fallback = if priced.missing_pricing {
-        route_fallback(&entry)
-    } else {
-        None
-    };
+    let fallback = route_price(&entry, priced.missing_pricing, &candidates, pricing);
     let cost = fallback.unwrap_or(priced.cost);
     let estimated_pricing = priced.estimated || fallback.is_some_and(|v| v > 0.0);
     let missing_pricing_model = (priced.missing_pricing && fallback.is_none())
@@ -941,8 +963,64 @@ mod tests {
         assert!(run(preview.clone(), &map).missing_pricing_model.is_some());
         preview.timestamp = TimestampMs::from_millis(1_787_630_400_000);
         assert!(run(preview, &map).missing_pricing_model.is_none());
-        map.load_json(r#"{"deepseek-v4.1-flash-1214":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000002,"cache_read_input_token_cost":0.0000001}}"#);
+        map.load_json(r#"{"neuralwatt/deepseek-v4.1-flash-1214":{"input_cost_per_token":0.000001,"output_cost_per_token":0.000002,"cache_read_input_token_cost":0.0000001}}"#);
         assert!((run(entry, &map).cost - 1.21).abs() < 1e-12);
+    }
+
+    #[test]
+    fn neuralwatt_list_prices_outrank_another_hosts_row_for_the_same_name() {
+        ccusage_test_support::install_pricing_snapshots();
+        // The rows below are other hosts' listings, under a bare and a host key.
+        let mut catalogue = ccusage_core::PricingMap::load_embedded();
+        catalogue.load_json(
+            r#"{
+                "dashscope/deepseek-v4.1-flash":{"litellm_provider":"dashscope","input_cost_per_token":0.0000003,"output_cost_per_token":0.0000012,"cache_read_input_token_cost":0.000000006},
+                "deepseek-v4.1-flash-1214":{"input_cost_per_token":0.0000003,"output_cost_per_token":0.0000012,"cache_read_input_token_cost":0.000000006},
+                "glm-5.3":{"input_cost_per_token":0.0000014,"output_cost_per_token":0.0000044,"cache_read_input_token_cost":0.00000026}
+            }"#,
+        );
+        let entry = |provider: &str, model: &str| DshUsageEntry {
+            session_id: "test".into(),
+            seq: Some(3),
+            cwd: None,
+            report_remainder: 0,
+            timestamp: TimestampMs::from_millis(1_797_000_000_000),
+            provider: Some(provider.into()),
+            model: model.into(),
+            usage: TokenUsageRaw {
+                input_tokens: 1_000_000,
+                output_tokens: 1_000_000,
+                cache_read_input_tokens: 1_000_000,
+                ..Default::default()
+            },
+        };
+        let cost = |e, map: &ccusage_core::PricingMap| {
+            dsh_entry_to_loaded(e, &JiffTimeZone::UTC, PriceTable::Auto(map)).cost
+        };
+        for (model, expected) in [
+            ("deepseek-v4.1-flash", 0.765),
+            ("deepseek-v4.1-flash-1214", 0.765),
+            ("deepseek-v4.1-flash-flex", 0.49725),
+            ("glm-5.3", 6.095),
+        ] {
+            let got = cost(entry("neuralwatt", model), &catalogue);
+            assert!((got - expected).abs() < 1e-9, "{model}: {got}");
+        }
+        let elsewhere = cost(entry("other", "deepseek-v4.1-flash-1214"), &catalogue);
+        assert!((elsewhere - 1.506).abs() < 1e-9, "{elsewhere}");
+
+        for key in ["deepseek-v4.1-flash", "neuralwatt/deepseek-v4.1-flash"] {
+            let rates = ccusage_core::cli::PricingOverride {
+                input_cost_per_token: Some(1e-6),
+                output_cost_per_token: Some(2e-6),
+                cache_read_input_token_cost: Some(1e-7),
+                ..Default::default()
+            };
+            let key = key.to_string();
+            let configured = catalogue.with_user_overrides([(&key, &rates)]);
+            let got = cost(entry("neuralwatt", "deepseek-v4.1-flash"), &configured);
+            assert!((got - 3.1).abs() < 1e-9, "{key}: {got}");
+        }
     }
 
     #[test]

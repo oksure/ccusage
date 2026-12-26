@@ -1,6 +1,6 @@
 use ccusage_core::{
     cost::{EntryPrice, EntryPricing, PriceTable, price_entry, price_entry_on_route},
-    pricing::{BillingRoute, direct_billing_vendor, host_billing_vendor},
+    pricing::{BillingRoute, direct_billing_vendor, host_billing_vendor, unlabeled_model},
 };
 
 const UNKNOWN_PROVIDERS: &[&str] = &["", "unknown"];
@@ -119,9 +119,9 @@ pub fn group_entry(entry: &mut ccusage_core::LoadedEntry, provider: Option<&str>
     let basis = if entry.missing_pricing_model.is_some() {
         "unpriced"
     } else if entry.cost == 0.0
-        && provider.zip(entry.model.as_deref()).is_some_and(|(p, m)| {
-            free_preview(p, m.strip_prefix("[pi] ").unwrap_or(m), entry.timestamp)
-        })
+        && provider
+            .zip(entry.model.as_deref())
+            .is_some_and(|(p, m)| free_preview(p, unlabeled_model(m), entry.timestamp))
     {
         "free_preview"
     } else if entry.stored_cost.is_some() && entry.cost == 0.0 {
@@ -153,6 +153,36 @@ mod tests {
             TimestampMs::UNIX_EPOCH
         ));
         assert!(!free_preview("opencode", "qwen3.6-plus-free", aug));
+    }
+
+    #[test]
+    fn a_free_preview_is_recognized_under_any_agent_label() {
+        for label in ["", "[pi] ", "[omp] "] {
+            let timestamp = ccusage_core::TimestampMs::from_millis(1_787_630_400_000);
+            let mut entry = ccusage_core::LoadedEntry {
+                usage: ccusage_core::TokenUsageRaw::default(),
+                message_id: None,
+                version: None,
+                recorded_cost: Some(0.0),
+                timestamp,
+                date: ccusage_core::cli::IsoDate::parse("2026-08-25").unwrap(),
+                project: "p".into(),
+                session_id: "s".into(),
+                project_path: "p".into(),
+                cost: 0.0,
+                extra_total_tokens: 0,
+                credits: None,
+                message_count: None,
+                model: Some(format!("{label}stealth/ox-alpha")),
+                usage_limit_reset_time: None,
+                missing_pricing_model: None,
+                estimated_pricing: false,
+                stored_cost: Some(0.0),
+            };
+            group_entry(&mut entry, Some("openrouter"));
+            let key = entry.model.unwrap();
+            assert!(key.ends_with("\"free_preview\"]"), "{key}");
+        }
     }
 
     #[test]

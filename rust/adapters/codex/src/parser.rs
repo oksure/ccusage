@@ -592,7 +592,16 @@ fn visit_codex_session_entry(
             total_tokens: raw_usage.total_tokens,
             paid_plan: matches!(
                 payload.rate_limits.as_ref().and_then(|v| v.plan.as_deref()),
-                Some("plus" | "pro" | "edu" | "business" | "team" | "enterprise")
+                Some(
+                    "go" | "plus"
+                        | "prolite"
+                        | "pro"
+                        | "promax"
+                        | "edu"
+                        | "business"
+                        | "team"
+                        | "enterprise"
+                )
             ),
             is_fallback_model,
             service_tier: *current_service_tier,
