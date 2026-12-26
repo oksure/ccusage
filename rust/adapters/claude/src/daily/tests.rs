@@ -1234,6 +1234,7 @@ fn daily_summaries_keep_label_order_for_extended_years() {
             copies: Vec::new(),
         },
         detected: true,
+        mode: crate::cli::CostMode::Auto,
     };
     for group_by_project in [false, true] {
         let rows = daily.summaries(group_by_project, None);

@@ -3,7 +3,7 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 
 use crate::{
     Result, Speed, TokenUsageRaw, UsageSummary,
-    cli::{IsoDate, SharedArgs},
+    cli::{CostMode, IsoDate, SharedArgs},
     fast::suffix_string,
 };
 
@@ -33,6 +33,7 @@ use record::{ClaudeEntry, RecordedCost};
 pub(super) struct DailyEntries {
     deduped: DedupedDailyEntries,
     pub(super) detected: bool,
+    mode: CostMode,
 }
 
 impl DailyEntries {
@@ -41,7 +42,13 @@ impl DailyEntries {
         group_by_project: bool,
         window: Option<&ccusage_core::ReportWindow>,
     ) -> Vec<UsageSummary> {
-        summarize_daily_entries(&self.deduped.entries, group_by_project, window)
+        summarize_daily_entries(
+            &self.deduped.entries,
+            &self.deduped.copies,
+            self.mode,
+            group_by_project,
+            window,
+        )
     }
 
     pub(super) fn sessions(&self) -> MainThreadSessions {
@@ -128,7 +135,11 @@ fn finish_daily_files(
     });
     let detected = !deduped.entries.is_empty() || pruned_usage();
     deduped.retain_entries_in(&ccusage_core::ReportWindow::from_shared(shared));
-    DailyEntries { deduped, detected }
+    DailyEntries {
+        deduped,
+        detected,
+        mode: shared.mode,
+    }
 }
 
 pub(super) struct DedupedDailyEntries {

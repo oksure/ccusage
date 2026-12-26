@@ -2690,3 +2690,88 @@ fn billing_partitions_deduplicated_claude_usage_without_changing_normal_reports(
     }
     Ok(())
 }
+
+#[test]
+fn billing_tells_a_recorded_cost_from_a_calculated_one_and_follows_a_copied_message()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new();
+    let row = |session: &str, id: &str, cost: Option<f64>| {
+        let mut row = serde_json::json!({
+            "timestamp": "2026-01-01T00:00:02Z", "sessionId": session, "requestId": format!("req-{id}"),
+            "message": {"id": format!("msg-{id}"), "model": "claude-sonnet-4-20250514", "usage": {"input_tokens": 1000, "output_tokens": 1}}
+        });
+        if let Some(cost) = cost {
+            row["costUSD"] = cost.into();
+        }
+        format!("{row}\n")
+    };
+    // "a-resumed" repeats the message of "first" and was itself observed only later.
+    fixture.write_file("projects/a/first.jsonl", row("first", "1", None));
+    fixture.write_file("projects/a/a-resumed.jsonl", row("a-resumed", "1", None));
+    fixture.write_file(
+        "projects/a/plain.jsonl",
+        row("plain", "2", Some(1.0)) + &row("plain", "3", Some(0.0)),
+    );
+    fixture.write_file(
+        "routes.jsonl",
+        concat!(
+            "{\"session\":\"first\",\"at_ms\":1767225601000,\"route\":\"api\"}\n",
+            "{\"session\":\"a-resumed\",\"at_ms\":1767225700000,\"route\":\"subscription\"}\n"
+        ),
+    );
+    let groups = |mode: &str| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+        let out = claude_command(&fixture)
+            .env("CCUSAGE_CLAUDE_ROUTES", fixture.root().join("routes.jsonl"))
+            .env("CCUSAGE_BILLING_GROUPS", "v1")
+            .args([
+                "daily",
+                "--offline",
+                "--by-agent",
+                "--json",
+                "--timezone",
+                "UTC",
+                "--mode",
+                mode,
+            ])
+            .output()?;
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let mut names = json["daily"][0]["agents"][0]["modelBreakdowns"]
+            .as_array()
+            .ok_or("missing groups")?
+            .iter()
+            .map(|row| {
+                let (route, _, basis): (String, String, String) =
+                    serde_json::from_str(row["modelName"].as_str().ok_or("model")?)?;
+                Ok(format!("{route} {basis}"))
+            })
+            .collect::<Result<Vec<_>, Box<dyn std::error::Error>>>()?;
+        names.sort();
+        Ok(names)
+    };
+    assert_eq!(
+        groups("auto")?,
+        [
+            "claude-api estimate",
+            "claude-assumed stored",
+            "claude-assumed stored_zero"
+        ]
+    );
+    assert_eq!(
+        groups("calculate")?,
+        ["claude-api estimate", "claude-assumed estimate"]
+    );
+    assert_eq!(
+        groups("display")?,
+        [
+            "claude-api estimate",
+            "claude-assumed stored",
+            "claude-assumed stored_zero"
+        ]
+    );
+    Ok(())
+}

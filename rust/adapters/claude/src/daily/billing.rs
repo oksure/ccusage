@@ -1,8 +1,13 @@
 //! The opt-in report attributes events only after native pricing and deduplication.
-use std::{collections::BTreeMap, fs, io::ErrorKind};
+use std::{collections::BTreeMap, fs, io::ErrorKind, sync::Arc};
 
-use ccusage_core::{cli::environment::Environment, fast::FxHashMap};
+use ccusage_core::{
+    cli::{CostMode, environment::Environment},
+    fast::FxHashMap,
+};
 use serde::Deserialize;
+
+use super::RecordedCost;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -22,11 +27,14 @@ struct Observation {
 #[derive(Default)]
 pub(super) struct History {
     sessions: FxHashMap<String, BTreeMap<i64, Route>>,
+    /// Sessions of the copies that deduplication dropped, by the position of the entry that stayed.
+    copies: FxHashMap<usize, Vec<Arc<str>>>,
+    displays: bool,
     unavailable: bool,
 }
 
 impl History {
-    pub(super) fn load() -> Option<Self> {
+    pub(super) fn load(copies: &[(usize, Arc<str>)], mode: CostMode) -> Option<Self> {
         if !ccusage_adapter_common::billing::split_providers() {
             return None;
         }
@@ -36,10 +44,19 @@ impl History {
             Err(error) if error.kind() == ErrorKind::NotFound => Some(Self::default()),
             Err(_) => None,
         };
-        Some(result.unwrap_or_else(|| Self {
+        let mut history = result.unwrap_or_else(|| Self {
             unavailable: true,
             ..Self::default()
-        }))
+        });
+        history.displays = matches!(mode, CostMode::Display);
+        for (position, session) in copies {
+            history
+                .copies
+                .entry(*position)
+                .or_default()
+                .push(Arc::clone(session));
+        }
+        Some(history)
     }
 
     fn parse(text: &str) -> Option<Self> {
@@ -64,40 +81,63 @@ impl History {
         Some(history)
     }
 
-    fn provider(&self, session: &str, at: i64, model: &str) -> &'static str {
+    /// The latest observation of a session at or before this time, `None` without one.
+    fn observed(&self, session: &str, at: i64) -> Option<&'static str> {
+        let (&start, route) = self.sessions.get(session)?.range(..=at).next_back()?;
+        Some(match route {
+            _ if at - start > 12 * 60 * 60 * 1000 => "claude-unknown",
+            Route::Api => "claude-api",
+            Route::Subscription => "claude-plan",
+            Route::Unknown => "claude-unknown",
+        })
+    }
+
+    fn provider(&self, position: usize, session: &str, at: i64, model: &str) -> &'static str {
         if self.unavailable {
             return "claude-unavailable";
         }
-        let last = self
-            .sessions
-            .get(session)
-            .and_then(|rows| rows.range(..=at).next_back());
-        match last {
+        if let Some(provider) = self.observed(session, at) {
+            return provider;
+        }
+        // A resumed or forked session repeats messages that another session paid for.
+        let mut others = self
+            .copies
+            .get(&position)
+            .into_iter()
+            .flatten()
+            .filter_map(|session| self.observed(session, at));
+        match others.next() {
+            Some(first) if others.all(|other| other == first) => first,
+            Some(_) => "claude-unknown",
             // HP's historical convention. Never project today's login backwards.
             None if model.starts_with("claude-") => "claude-assumed",
             None => "claude-unknown",
-            Some((&start, _)) if at - start > 12 * 60 * 60 * 1000 => "claude-unknown",
-            Some((_, Route::Api)) => "claude-api",
-            Some((_, Route::Subscription)) => "claude-plan",
-            Some((_, Route::Unknown)) => "claude-unknown",
         }
     }
 
-    pub(super) fn key(&self, entry: &super::ClaudeEntry, model: &str) -> String {
+    /// Whether the cost was read from the transcript or worked out from a price list.
+    fn basis(&self, entry: &super::ClaudeEntry) -> &'static str {
+        let recorded = match entry.recorded_cost {
+            RecordedCost::Billed(_) => true,
+            RecordedCost::Unbilled => self.displays,
+            RecordedCost::Absent => false,
+        };
+        match (entry.missing_pricing, recorded) {
+            (true, _) => "unpriced",
+            (_, false) => "estimate",
+            _ if entry.cost == 0.0 => "stored_zero",
+            _ => "stored",
+        }
+    }
+
+    pub(super) fn key(&self, position: usize, entry: &super::ClaudeEntry, model: &str) -> String {
         let provider = self.provider(
+            position,
             &entry.key.session_id,
             entry.key.timestamp.as_millis(),
             model,
         );
-        let basis = if entry.missing_pricing {
-            "unpriced"
-        } else if entry.estimated_pricing {
-            "estimate"
-        } else if entry.cost == 0.0 {
-            "stored_zero"
-        } else {
-            "stored"
-        };
+        let basis = self.basis(entry);
         // Strings always serialize. An untagged name fails closed in the consumer.
         serde_json::to_string(&(provider, model, basis)).unwrap_or_else(|_| model.to_owned())
     }
@@ -117,17 +157,39 @@ mod tests {
         )
         .ok_or("ledger")?;
         let model = "claude-sonnet";
-        assert_eq!(h.provider("a", 9, model), "claude-assumed");
-        assert_eq!(h.provider("a", 10, model), "claude-plan");
-        assert_eq!(h.provider("a", 29, model), "claude-plan");
-        assert_eq!(h.provider("a", 30, model), "claude-api");
-        assert_eq!(h.provider("a", 40, model), "claude-unknown");
-        assert_eq!(h.provider("b", 12, model), "claude-unknown");
-        assert_eq!(h.provider("c", 12, "deepseek"), "claude-unknown");
+        assert_eq!(h.provider(0, "a", 9, model), "claude-assumed");
+        assert_eq!(h.provider(0, "a", 10, model), "claude-plan");
+        assert_eq!(h.provider(0, "a", 29, model), "claude-plan");
+        assert_eq!(h.provider(0, "a", 30, model), "claude-api");
+        assert_eq!(h.provider(0, "a", 40, model), "claude-unknown");
+        assert_eq!(h.provider(0, "b", 12, model), "claude-unknown");
+        assert_eq!(h.provider(0, "c", 12, "deepseek"), "claude-unknown");
         let expired =
             History::parse(r#"{"session":"a","at_ms":1,"route":"api"}"#).ok_or("ledger")?;
-        assert_eq!(expired.provider("a", 50_000_000, model), "claude-unknown");
+        assert_eq!(
+            expired.provider(0, "a", 50_000_000, model),
+            "claude-unknown"
+        );
         assert!(History::parse("incomplete").is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_copied_message_keeps_the_route_of_the_session_that_paid() -> Result<(), &'static str> {
+        let mut h = History::parse(
+            r#"{"session":"first","at_ms":10,"route":"api"}
+{"session":"resumed","at_ms":50,"route":"subscription"}
+{"session":"other","at_ms":10,"route":"subscription"}"#,
+        )
+        .ok_or("ledger")?;
+        h.copies.insert(1, vec!["first".into()]);
+        h.copies.insert(2, vec!["first".into(), "other".into()]);
+        h.copies.insert(3, vec!["nobody".into()]);
+        let model = "claude-sonnet";
+        assert_eq!(h.provider(1, "resumed", 20, model), "claude-api");
+        assert_eq!(h.provider(1, "resumed", 60, model), "claude-plan");
+        assert_eq!(h.provider(2, "resumed", 20, model), "claude-unknown");
+        assert_eq!(h.provider(3, "resumed", 20, model), "claude-assumed");
         Ok(())
     }
 }

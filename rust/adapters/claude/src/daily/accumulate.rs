@@ -1,23 +1,29 @@
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::{ModelBreakdown, TokenCounts, UsageSummary, cli::DayLabel, fast::FxHashMap};
+use crate::{
+    ModelBreakdown, TokenCounts, UsageSummary,
+    cli::{CostMode, DayLabel},
+    fast::FxHashMap,
+};
 
 use super::{ClaudeEntry, billing::History};
 
 pub(super) fn summarize_daily_entries(
     deduped: &[ClaudeEntry],
+    copies: &[(usize, Arc<str>)],
+    mode: CostMode,
     group_by_project: bool,
     window: Option<&ccusage_core::ReportWindow>,
 ) -> Vec<UsageSummary> {
-    let billing = History::load();
+    let billing = History::load(copies, mode);
     let includes = |day| window.is_none_or(|window| window.contains_entry_date(day));
     if group_by_project {
         let mut groups = BTreeMap::<(DayLabel, Arc<str>), DailyAccumulator>::new();
-        for entry in deduped {
+        for (index, entry) in deduped.iter().enumerate() {
             groups
                 .entry((entry.date.into(), Arc::clone(&entry.project)))
                 .or_default()
-                .add_entry(entry, billing.as_ref());
+                .add_entry(index, entry, billing.as_ref());
         }
         return groups
             .into_iter()
@@ -32,11 +38,11 @@ pub(super) fn summarize_daily_entries(
     }
 
     let mut groups = BTreeMap::<DayLabel, DailyAccumulator>::new();
-    for entry in deduped {
+    for (index, entry) in deduped.iter().enumerate() {
         groups
             .entry(entry.date.into())
             .or_default()
-            .add_entry(entry, billing.as_ref());
+            .add_entry(index, entry, billing.as_ref());
     }
     groups
         .into_iter()
@@ -59,13 +65,13 @@ struct DailyAccumulator {
 }
 
 impl DailyAccumulator {
-    fn add_entry(&mut self, entry: &ClaudeEntry, billing: Option<&History>) {
+    fn add_entry(&mut self, position: usize, entry: &ClaudeEntry, billing: Option<&History>) {
         self.counts.add_usage(entry.usage);
         self.cost += entry.cost;
         if let Some(model) = &entry.model {
             let model = crate::model_aliases::resolve_model_name(model);
             let model = match billing {
-                Some(history) => std::borrow::Cow::Owned(history.key(entry, &model)),
+                Some(history) => std::borrow::Cow::Owned(history.key(position, entry, &model)),
                 None => model,
             };
             let index = if let Some(index) = self.breakdown_indexes.get(model.as_ref()) {
