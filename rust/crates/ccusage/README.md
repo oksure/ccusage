@@ -11,6 +11,12 @@ eligibility before opening the state file. With the lock held, it chooses
 whether to skip, preview, notify or grant a single-use send permit. Only
 the last case can advance the recorded UTC day. If the clock moves
 backwards, the previous day stays reserved until a later day arrives.
+The lock also selects the state file. A save takes the held writer and
+the new state, so it cannot publish to a different path.
+
+A successful save binds the permit and the exact sender request into a
+`ReservedPing`. The launcher consumes it after the reservation lock is
+released. A failed launch leaves that day's reservation in place.
 
 A detached sender needs both a dedicated argument and the parent marker.
 It accepts at most 256 bytes, checks the installation ID and command
@@ -35,7 +41,9 @@ entry. If that response supplies an ETag, it must match the stored tag
 under [weak comparison](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.8.3.2).
 
 Verus checks [the tag grammar, response selection and cache decisions](src/http/policy.rs).
-A 200 can replace the cache only after the loader accepts the body. A
+A 200 can replace the cache only after the loader accepts the body.
+The publication request borrows that body and its ETag together. A
+download with no usable ETag leaves the existing entry intact. A
 conflicting 304 validator or a rejected cached body triggers removal of the
 entry. If removal fails, the client makes one unconditional request. A
 further 304 fails without passing the stale body to the loader. Local

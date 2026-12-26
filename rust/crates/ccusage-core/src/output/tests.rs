@@ -1,7 +1,9 @@
 use serde_json::json;
 
 use super::{
-    table::{empty_usage_table_message, format_last_activity_date, usage_table_columns},
+    table::{
+        breakdown_rows, empty_usage_table_message, format_last_activity_date, usage_table_columns,
+    },
     warnings::missing_pricing_warnings_for_models,
     *,
 };
@@ -78,6 +80,28 @@ fn focused_table_includes_cache_creation_by_default() {
 
     assert!(headers.contains(&"Cache Create"));
     assert_eq!(headers.len(), columns.len());
+}
+
+#[test]
+fn breakdown_rows_place_model_labels_in_models_column() {
+    let row = summary_with_breakdowns(vec![
+        breakdown("gemini-4-hydrogen", false),
+        breakdown("kimi-k2-thinking", false),
+    ]);
+    let shared = SharedArgs {
+        breakdown: true,
+        color: crate::cli::ColorChoice::Never,
+        ..SharedArgs::default()
+    };
+
+    for compact in [false, true] {
+        let rows = breakdown_rows(&row, compact, true, false, &shared);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0][0].is_empty());
+        assert!(rows[1][0].is_empty());
+        assert_eq!(rows[0][1], "  └─ gemini-4-hydrogen");
+        assert_eq!(rows[1][1], "  └─ kimi-k2-thinking");
+    }
 }
 
 #[test]
@@ -195,14 +219,19 @@ fn model_breakdown_json_includes_stored_cost_only_when_present() {
 
 #[test]
 fn ordered_sections_hide_costs_without_losing_notes_or_changing_order() {
-    let mut report = ReportJson::Sections(vec![
+    let report = ReportJson::sections(vec![
         ("weekly", json!([{"cost": 2, "totalTokens": 5}])),
         ("daily", json!([{"modelBreakdowns": [{"costUSD": 2}]}])),
         ("totalCost", json!(2)),
         ("totals", json!({"totalCost": 2, "totalTokens": 5})),
         ("notes", json!(["costPerHour"])),
     ]);
-    report.strip_costs();
+    let args = SharedArgs {
+        json: true,
+        no_cost: true,
+        ..SharedArgs::default()
+    };
+    let report = json_output(&args).unwrap().prepare(report);
     assert_eq!(
         serde_json::to_string(&report).unwrap(),
         r#"{"weekly":[{"totalTokens":5}],"daily":[{"modelBreakdowns":[{}]}],"totals":{"totalTokens":5},"notes":["costPerHour"]}"#
@@ -250,8 +279,12 @@ fn strip_cost_json_removes_cost_fields_recursively() {
         }
     });
 
-    let mut report = ReportJson::Single(value);
-    report.strip_costs();
+    let args = SharedArgs {
+        jq: Some(".".into()),
+        no_cost: true,
+        ..SharedArgs::default()
+    };
+    let report = json_output(&args).unwrap().prepare(value);
 
     assert_eq!(
         serde_json::to_value(report).unwrap(),

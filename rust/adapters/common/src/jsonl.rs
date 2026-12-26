@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
     cell::RefCell,
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read, Seek, SeekFrom},
     ops::ControlFlow,
     path::Path,
@@ -12,9 +12,11 @@ use serde::{Deserialize, de::DeserializeOwned};
 use ccusage_core::{
     Diagnostics, Skip, SkipKind,
     fast::{LinePrefilter, LineReader, newline_offsets},
+    profiler::CountedRead,
+    state_file::LogFile,
 };
 
-use ccusage_zstd::ZstdLines;
+use ccusage_zstd::{FileRead, ZstdLines};
 
 use crate::{
     UnitError,
@@ -41,17 +43,17 @@ thread_local! {
     static LINE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-enum Input {
-    Plain(File),
-    Zstd(ZstdLines),
+enum Input<R> {
+    Plain(R),
+    Zstd(ZstdLines<R>),
 }
 
-enum Lines {
-    Plain(LineReader<File>),
-    Zstd(ZstdLines),
+enum Lines<R> {
+    Plain(LineReader<CountedRead<R>>),
+    Zstd(ZstdLines<R>),
 }
 
-impl Lines {
+impl<R: FileRead> Lines<R> {
     fn next_line(&mut self) -> io::Result<Option<&[u8]>> {
         match self {
             Self::Plain(reader) => reader.next_line(),
@@ -131,13 +133,11 @@ pub fn jsonl_encoding(path: &Path) -> Option<Encoding> {
     }
 }
 
-fn open_input(file: File, capacity: usize, codec: Encoding) -> io::Result<(Input, FileStamp)> {
-    let stamp = FileStamp::of(&file.metadata()?);
-    let input = match codec {
-        Encoding::Zstd => Input::Zstd(ZstdLines::new(file, capacity)?),
-        Encoding::Plain => Input::Plain(file),
-    };
-    Ok((input, stamp))
+fn open_input<R: FileRead>(file: R, capacity: usize, codec: Encoding) -> io::Result<Input<R>> {
+    match codec {
+        Encoding::Zstd => ZstdLines::new(file, capacity).map(Input::Zstd),
+        Encoding::Plain => Ok(Input::Plain(file)),
+    }
 }
 
 #[inline(never)]
@@ -145,7 +145,7 @@ fn open<'a>(
     path: &'a Path,
     policy: ReadPolicy,
     diagnostics: Option<&Diagnostics>,
-) -> Result<(Input, Opened<'a>), UnitError> {
+) -> Result<(Input<File>, Opened<'a>, Metadata), UnitError> {
     let failed = |failed_path: &Path, error: io::Error| {
         if let (Some(detail), Some(diagnostics)) = (policy.open_failure, diagnostics) {
             UnitError::new(SkipKind::Unreadable, detail).record(failed_path, diagnostics);
@@ -156,7 +156,7 @@ fn open<'a>(
         ReadSource::MigratingJsonl => jsonl_encoding(path),
         ReadSource::Plain | ReadSource::Zstd => None,
     };
-    let (file, codec, opened) = match File::open(path) {
+    let (file, codec, opened) = match LogFile::open(path) {
         Ok(file) => (
             file,
             primary_encoding(policy.source, name),
@@ -172,7 +172,7 @@ fn open<'a>(
                 Encoding::Plain => path.with_extension(""),
                 Encoding::Zstd => path.with_added_extension("zst"),
             };
-            match File::open(&alternate) {
+            match LogFile::open(&alternate) {
                 Ok(file) => (file, other, Cow::Owned(alternate)),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
                     return Err(failed(path, error));
@@ -181,14 +181,16 @@ fn open<'a>(
             }
         }
     };
-    let (input, stamp) =
-        open_input(file, policy.capacity, codec).map_err(|error| failed(&opened, error))?;
+    let (file, metadata) = file.inspect().map_err(|error| failed(&opened, error))?;
+    let stamp = FileStamp::of(&metadata);
+    let input = open_input(file, policy.capacity, codec).map_err(|error| failed(&opened, error))?;
     Ok((
         input,
         Opened {
             path: opened,
             stamp,
         },
+        metadata,
     ))
 }
 
@@ -232,10 +234,61 @@ pub fn read<B>(
     path: &Path,
     diagnostics: Option<&Diagnostics>,
     policy: ReadPolicy,
-    mut visit: impl FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<B>,
+    visit: impl FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<B>,
 ) -> Result<Option<B>, UnitError> {
+    read_with_metadata(path, diagnostics, policy, visit).map(|(found, _)| found)
+}
+
+/// Returns metadata from the original handle only after reaching EOF on
+/// the requested path. Callers must check for later changes and account
+/// for any records rejected by the visitor.
+pub fn read_with_metadata<B>(
+    path: &Path,
+    diagnostics: Option<&Diagnostics>,
+    policy: ReadPolicy,
+    visit: impl FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<B>,
+) -> Result<(Option<B>, Option<Metadata>), UnitError> {
+    let (input, opened, metadata) = open(path, policy, diagnostics)?;
+    let original = matches!(opened.path, Cow::Borrowed(_));
+    let (found, complete) = read_from((input, opened), path, diagnostics, policy, visit)?;
+    Ok((found, (complete && original).then_some(metadata)))
+}
+
+/// The flag indicates clean EOF. Visitor diagnostics are independent of reader completion.
+pub fn read_opened<B>(
+    file: &mut crate::file_cache::Source,
+    path: &Path,
+    diagnostics: Option<&Diagnostics>,
+    policy: ReadPolicy,
+    visit: impl FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<B>,
+) -> Result<(Option<B>, bool), UnitError> {
+    let codec = primary_encoding(policy.source, jsonl_encoding(path));
+    let failed = |error: io::Error| {
+        if let (Some(detail), Some(diagnostics)) = (policy.open_failure, diagnostics) {
+            UnitError::new(SkipKind::Unreadable, detail).record(path, diagnostics);
+        }
+        UnitError::from(error)
+    };
+    ccusage_core::profiler::count("io.metadata.handle", 1);
+    let stamp = FileStamp::of(&file.metadata().map_err(failed)?);
+    let input = open_input(file, policy.capacity, codec).map_err(failed)?;
+    let opened = Opened {
+        path: Cow::Borrowed(path),
+        stamp,
+    };
+    read_from((input, opened), path, diagnostics, policy, visit)
+}
+
+fn read_from<B, R: FileRead>(
+    source: (Input<R>, Opened<'_>),
+    path: &Path,
+    diagnostics: Option<&Diagnostics>,
+    policy: ReadPolicy,
+    mut visit: impl FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<B>,
+) -> Result<(Option<B>, bool), UnitError> {
     let mut found = None;
-    read_with(
+    let complete = read_with(
+        source,
         path,
         diagnostics,
         policy,
@@ -248,19 +301,20 @@ pub fn read<B>(
             }
         },
     )?;
-    Ok(found)
+    Ok((found, complete))
 }
 
 type LineVisitor<'a> = dyn FnMut(Line<'_>, &Path, Option<&Diagnostics>) -> ControlFlow<()> + 'a;
 
 #[inline(never)]
-fn read_with(
+fn read_with<R: FileRead>(
+    source: (Input<R>, Opened<'_>),
     path: &Path,
     diagnostics: Option<&Diagnostics>,
     policy: ReadPolicy,
     visit: &mut LineVisitor<'_>,
-) -> Result<(), UnitError> {
-    let (input, opened) = open(path, policy, diagnostics)?;
+) -> Result<bool, UnitError> {
+    let (input, opened) = source;
     let staged = if policy.stage_diagnostics {
         diagnostics.map(Diagnostics::isolated)
     } else {
@@ -270,7 +324,7 @@ fn read_with(
     let capacity = policy.capacity.max(1);
     let mut reader = line_reader(capacity, input);
     let mut index = 0;
-    let failure = loop {
+    let (failure, complete) = loop {
         match reader.next_line() {
             Ok(Some(raw)) => {
                 let json = JsonText::new(raw.strip_suffix(b"\n").unwrap_or(raw));
@@ -281,10 +335,10 @@ fn read_with(
                     opened: &opened,
                 };
                 if visit(line, &opened.path, local).is_break() {
-                    break None;
+                    break (None, false);
                 }
             }
-            Ok(None) => break None,
+            Ok(None) => break (None, true),
             Err(error) => {
                 let tail = reader.rest();
                 if !tail.is_empty() && (policy.keep_interrupted_tail)(error.kind()) {
@@ -297,22 +351,26 @@ fn read_with(
                     };
                     let _ = visit(line, &opened.path, local);
                 }
-                break Some(ReadFailure {
-                    error,
-                    complete_lines: index,
-                    tail_bytes: tail.len(),
-                    completion: opened.completion(),
-                });
+                break (
+                    Some(ReadFailure {
+                        error,
+                        complete_lines: index,
+                        tail_bytes: tail.len(),
+                        completion: opened.completion(),
+                    }),
+                    false,
+                );
             }
         }
         index += 1;
     };
     recycle_line_buffer(reader);
-    finish(path, diagnostics, staged.as_ref(), policy, failure)
+    finish(path, diagnostics, staged.as_ref(), policy, failure)?;
+    Ok(complete)
 }
 
 #[inline(never)]
-fn line_reader(capacity: usize, input: Input) -> Lines {
+fn line_reader<R: FileRead>(capacity: usize, input: Input<R>) -> Lines<R> {
     let file = match input {
         Input::Plain(file) => file,
         Input::Zstd(reader) => return Lines::Zstd(reader),
@@ -320,11 +378,14 @@ fn line_reader(capacity: usize, input: Input) -> Lines {
     let mut buffer = LINE_BUFFER.take();
     // NOTE(2026-11-21, #2406): A long line grows the buffer, and the next file keeps that allocation. Each file still starts with the policy's read size, so a short probe reads only that much.
     buffer.resize(capacity, 0);
-    Lines::Plain(LineReader::with_buffer(buffer, file))
+    Lines::Plain(LineReader::with_buffer(
+        buffer,
+        CountedRead::new("io.read.plain_bytes", file),
+    ))
 }
 
 #[inline(never)]
-fn recycle_line_buffer(reader: Lines) {
+fn recycle_line_buffer<R: FileRead>(reader: Lines<R>) {
     let Lines::Plain(reader) = reader else {
         return;
     };
@@ -339,8 +400,8 @@ pub fn read_last<B>(
     path: &Path,
     mut visit: impl FnMut(ReverseLine<'_>) -> ControlFlow<B>,
 ) -> io::Result<Option<B>> {
-    let mut file = File::open(path)?;
-    let mut offset = file.metadata()?.len();
+    let (mut file, metadata) = LogFile::open(path)?.inspect()?;
+    let mut offset = metadata.len();
     let mut line_end = offset;
     let mut chunk = [0; DEFAULT_BUFFER_SIZE];
     let mut spanning = Vec::new();
@@ -389,7 +450,7 @@ pub fn read_last<B>(
 
 fn read_range(file: &mut File, start: u64, buffer: &mut [u8]) -> io::Result<()> {
     file.seek(SeekFrom::Start(start))?;
-    file.read_exact(buffer)
+    CountedRead::new("io.read.plain_bytes", file).read_exact(buffer)
 }
 
 pub struct ReverseLine<'a> {
@@ -416,7 +477,8 @@ impl<'a> ReverseLine<'a> {
         let mut number = 1;
         while remaining > 0 {
             let size = remaining.min(buffer.len() as u64) as usize;
-            self.file.read_exact(&mut buffer[..size])?;
+            CountedRead::new("io.read.plain_bytes", &mut *self.file)
+                .read_exact(&mut buffer[..size])?;
             number += newline_offsets(&buffer[..size]).count() as u64;
             remaining -= size as u64;
         }
@@ -643,6 +705,166 @@ mod tests {
         lenient_i64, lenient_object, lenient_u64, lenient_vec, non_empty_string, read,
     };
     use ccusage_core::fast::LinePrefilter;
+
+    #[test]
+    fn observed_metadata_belongs_to_the_opened_file() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.jsonl");
+        std::fs::write(&path, b"1\n").unwrap();
+        let (found, opened) =
+            super::read_with_metadata(&path, None, ReadPolicy::PLAIN, |line, _, _| {
+                assert_eq!(line.decode::<u32>().unwrap(), 1);
+                std::fs::rename(&path, fixture.path("old.jsonl")).unwrap();
+                std::fs::write(&path, b"222\n").unwrap();
+                ControlFlow::<()>::Continue(())
+            })
+            .unwrap();
+        assert!(found.is_none());
+        assert_eq!(opened.unwrap().len(), 2);
+        assert_eq!(path.metadata().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn stopped_or_interrupted_readers_have_no_complete_file_metadata() {
+        let fixture = Fixture::new();
+        let path = fixture.path("first.jsonl");
+        std::fs::write(&path, b"1\n").unwrap();
+        let (found, opened) =
+            super::read_with_metadata(&path, None, ReadPolicy::PLAIN, |line, _, _| {
+                ControlFlow::Break(line.number())
+            })
+            .unwrap();
+        assert_eq!(found, Some(1));
+        assert!(opened.is_none());
+
+        let path = torn_zstd_session(&fixture, MTIMES[0]);
+        let mut lines = Vec::new();
+        let (_, opened) = super::read_with_metadata(&path, None, TORN_ZSTD, |line, _, _| {
+            lines.push(line.number());
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+        assert_eq!(lines, [1]);
+        assert!(opened.is_none());
+    }
+
+    #[test]
+    fn a_migration_sibling_cannot_identify_the_original_file() {
+        let fixture = Fixture::new();
+        std::fs::write(fixture.path("session.jsonl"), b"1\n").unwrap();
+        let policy = ReadPolicy {
+            source: super::ReadSource::MigratingJsonl,
+            ..ReadPolicy::PLAIN
+        };
+        let mut lines = Vec::new();
+        let (_, opened) = super::read_with_metadata(
+            &fixture.path("session.jsonl.zst"),
+            None,
+            policy,
+            |line, _, _| {
+                lines.push(line.number());
+                ControlFlow::<()>::Continue(())
+            },
+        )
+        .unwrap();
+        assert_eq!(lines, [1]);
+        assert!(opened.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opened_reader_delivers_the_unterminated_tail_before_reporting_eof() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.jsonl");
+        std::fs::write(&path, b"1\n2\n3").unwrap();
+        let mut file = crate::file_cache::open_source(&path).unwrap();
+        let mut lines = Vec::new();
+        let result = super::read_opened(&mut file, &path, None, ReadPolicy::PLAIN, |line, _, _| {
+            lines.push((
+                line.number(),
+                line.decode::<u32>().unwrap(),
+                line.unterminated(),
+            ));
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+        assert_eq!(result, (None, true));
+        assert_eq!(lines, [(1, 1, false), (2, 2, false), (3, 3, true)]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opened_reader_break_is_incomplete_even_on_the_last_line() {
+        let fixture = Fixture::new();
+        let path = fixture.path("session.jsonl");
+        std::fs::write(&path, b"1\n").unwrap();
+        let mut file = crate::file_cache::open_source(&path).unwrap();
+        let result = super::read_opened(&mut file, &path, None, ReadPolicy::PLAIN, |line, _, _| {
+            ControlFlow::Break(line.number())
+        })
+        .unwrap();
+        assert_eq!(result, (Some(1), false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opened_reader_keeps_records_from_a_torn_frame_without_claiming_eof() {
+        let fixture = Fixture::new();
+        let path = torn_zstd_session(&fixture, MTIMES[0]);
+        let mut file = crate::file_cache::open_source(&path).unwrap();
+        let policy = ReadPolicy {
+            source: super::ReadSource::MigratingJsonl,
+            ..TORN_ZSTD
+        };
+        let mut lines = Vec::new();
+        let result = super::read_opened(&mut file, &path, None, policy, |line, _, _| {
+            lines.push(line.number());
+            ControlFlow::<()>::Continue(())
+        })
+        .unwrap();
+        assert_eq!(lines, [1]);
+        assert_eq!(result, (None, false));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_replaced_with_a_fifo_cannot_block_a_reader() {
+        use std::os::unix::fs::symlink;
+
+        ccusage_test_support::without_fifo_peer(|| {
+            let fixture = Fixture::new();
+            let path = fixture.write_file("a.jsonl", "1\n");
+            let linked = fixture.path("linked.jsonl");
+            symlink(&path, &linked).unwrap();
+            let first = |file: &Path| {
+                read(file, None, ReadPolicy::PLAIN, |line, _, _| {
+                    ControlFlow::Break(line.decode::<u32>().unwrap())
+                })
+            };
+            assert_eq!(first(&linked).unwrap(), Some(1));
+            std::fs::remove_file(&path).unwrap();
+            ccusage_test_support::make_fifo(&path);
+            for file in [&path, &linked] {
+                assert!(first(file).is_err());
+                assert!(super::read_last(file, |_| ControlFlow::Break(())).is_err());
+                assert!(crate::units::read_json::<u32>(file).is_err());
+            }
+
+            let sibling = fixture.write_file("b.jsonl", "2\n");
+            let compressed = sibling.with_added_extension("zst");
+            ccusage_test_support::make_fifo(&compressed);
+            let migrating = ReadPolicy {
+                source: super::ReadSource::MigratingJsonl,
+                ..ReadPolicy::PLAIN
+            };
+            assert!(
+                read(&compressed, None, migrating, |_, _, _| ControlFlow::Break(
+                    ()
+                ))
+                .is_err()
+            );
+        });
+    }
 
     #[test]
     fn only_migrating_jsonl_can_open_the_other_encoding_of_a_missing_file() {

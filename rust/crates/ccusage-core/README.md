@@ -14,8 +14,9 @@ online reports. Verus checks that rule. The same decision selects the
 process cache. Only a `Refresh` can initialize the online map.
 It supplies the LiteLLM request and a separate permit for a models.dev
 lookup after a miss. Verus checks which catalogue each can select.
-The HTTP client takes a borrowed `CatalogueRequest`. The request constructor
-is private and the two compiled URLs are tested with an in-memory client.
+The HTTP client receives a `FetchCatalogue` with a private request and
+loader. It can read the selected URL and offer a response to that loader.
+It cannot replace the loader while forwarding the request.
 The first models.dev attempt is cached, including failure. Embedded and
 offline maps carry no permission to make the deferred request. Applying
 user overrides preserves that choice. Display mode and automatic mode with
@@ -34,8 +35,13 @@ functions, and the surrounding resolver and reporting code can perform I/O.
 
 [`json_output`](src/output/json.rs) returns a `JsonOutput` only when
 the caller requested JSON or a jq filter. It carries the filter and
-cost visibility together. With `--no-cost`, single reports and ordered
-sections remove scalar costs before writing to stdout or feeding jq. Cover new
+cost visibility together. Construct a `ReportJson` from a value or use
+`ReportJson::sections` to retain field order. The report keeps its values
+private and cannot be serialized directly.
+Preparation applies the selected cost policy and binds the report to its
+destination. The terminal consumes this `PreparedJson` request. With
+`--no-cost`, single reports and ordered sections remove scalar costs
+before writing to stdout or feeding jq. Cover new
 cost fields with the actual serialized keys in the CLI tests.
 
 Verus checks the [output routing and call order](src/output/json/delivery.rs)
@@ -43,9 +49,10 @@ under the callbacks’ contracts. Given the cost visibility and filter options,
 the verified code calls the redaction callback exactly when requested. It
 runs before the stdout or jq callback. The jq callback receives the original
 filter.
-Once a child exists, the input callback runs before the wait callback, even
-when writing fails. Both must succeed. CLI tests cover JSON serialization,
-the keys redacted, pipe closure and the behavior of an actual jq process.
+The [pipe protocol](../ccusage-effects/src/lib.rs) asks the handler to
+write and close the child's input before waiting, even when writing fails.
+Both operations must succeed. CLI tests cover JSON serialization, the keys
+redacted, pipe closure and the behavior of an actual jq process.
 
 ## Checking timestamp arithmetic
 
@@ -117,8 +124,14 @@ cache reads before applying this subtraction.
 
 ## Replacing state files
 
+[State writers](src/state_file.rs) hold a sidecar lock for one target.
+The caller supplies only replacement bytes. Settings reserve the `.lock`
+suffix and Claude statusline caches reserve `.writer`, including ASCII
+case variants. All writers must use the same locking convention for a
+given target.
+
 Verus checks the order of writes, renames and cleanup in the production
-[publication protocol](src/publication/protocol.rs). Given a fresh
+[publication protocol](../ccusage-effects/src/lib.rs). Given a fresh
 sibling file, it proves that success publishes exactly the
 requested bytes. On a write or rename error the old destination remains
 visible and the caller attempts to remove the temporary file.
@@ -132,7 +145,7 @@ about power loss or whether the OS can remove an abandoned file.
 ## Bounded input
 
 Pricing responses, local HTTP cache files and Codex MCP messages use the
-[same read protocol](src/bounded/protocol.rs). Verus checks that successful
+[same read protocol](../ccusage-effects/src/lib.rs). Verus checks that successful
 reads return a complete frame within the limit. Overflow consumes one extra
 byte and clears the buffer. An unrepresentable probe is rejected before
 reading. An I/O error also clears the buffer. The proof assumes the Rust

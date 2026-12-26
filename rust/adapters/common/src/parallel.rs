@@ -1,6 +1,5 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, PoisonError},
     thread,
 };
@@ -9,7 +8,7 @@ use ccusage_core::parallel::spawn_scoped_worker;
 
 mod readers;
 pub(crate) use readers::grouped_workers;
-pub use readers::{ReadWorkers, plan_reads};
+pub use readers::{ReadSlot, ReadWorkers, plan_reads};
 
 impl ReadWorkers {
     /// Skips workload inspection and the CPU query for a serial scan.
@@ -25,7 +24,9 @@ impl ReadWorkers {
         };
         plan_reads(single_thread, available, Some(items))
     }
+}
 
+impl ReadSlot {
     pub fn spawn<'scope, F, T>(
         self,
         scope: &'scope thread::Scope<'scope, '_>,
@@ -39,11 +40,6 @@ impl ReadWorkers {
     }
 }
 
-pub fn chunk_file_indexes_by_size(files: &[PathBuf], chunk_count: usize) -> Vec<Vec<usize>> {
-    let chunk_count = chunk_count.max(1);
-    chunk_indexes_by_size(files, PathBuf::as_path, chunk_count)
-}
-
 fn chunk_indexes_by_size<I>(
     items: &[I],
     path: fn(&I) -> &Path,
@@ -51,9 +47,11 @@ fn chunk_indexes_by_size<I>(
 ) -> Vec<Vec<usize>> {
     let sizes = items
         .iter()
-        .map(|item| fs::metadata(path(item)).map_or(0, |metadata| metadata.len()))
+        .map(|item| {
+            ccusage_core::profiler::metadata(path(item)).map_or(0, |metadata| metadata.len())
+        })
         .collect();
-    balance_chunks(sizes, chunk_count)
+    balance_chunks(sizes, chunk_count.max(1))
 }
 
 fn balance_chunks(sizes: Vec<u64>, chunk_count: usize) -> Vec<Vec<usize>> {
@@ -89,7 +87,7 @@ fn chunk_by_count(len: usize, workers: usize) -> Vec<Vec<usize>> {
 }
 
 pub fn worker_count(single_thread: bool, items: usize) -> usize {
-    ReadWorkers::for_items(single_thread, || items).map_or(1, ReadWorkers::count)
+    ReadWorkers::for_items(single_thread, || items).map_or(1, |plan| plan.count())
 }
 
 pub enum Split<I> {
@@ -132,12 +130,20 @@ where
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-fn run_chunks(readers: ReadWorkers, chunks: Vec<Vec<usize>>, work: &(dyn Fn(Vec<usize>) + Sync)) {
+fn run_chunks(
+    mut readers: ReadWorkers,
+    chunks: Vec<Vec<usize>>,
+    work: &(dyn Fn(Vec<usize>) + Sync),
+) {
     thread::scope(|scope| {
-        let workers = chunks
-            .into_iter()
-            .map(|chunk| readers.spawn(scope, move || work(chunk)))
-            .collect::<Vec<_>>();
+        let mut workers = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
+            if let Some(slot) = readers.take_slot() {
+                workers.push(slot.spawn(scope, move || work(chunk)));
+            } else {
+                work(chunk);
+            }
+        }
         for worker in workers {
             worker
                 .join()

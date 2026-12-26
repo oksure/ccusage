@@ -34,6 +34,7 @@ ccusage-cli = { path = "crates/ccusage-cli" }
 ccusage-cli-parser = { path = "crates/ccusage-cli-parser" }
 ccusage-config = { path = "crates/ccusage-config" }
 ccusage-core = { path = "crates/ccusage-core" }
+ccusage-effects = { path = "crates/ccusage-effects" }
 ccusage-environment = { path = "crates/ccusage-environment" }
 ccusage-pricing-snapshots = { path = "crates/ccusage-pricing-snapshots" }
 ccusage-telemetry = { path = "crates/ccusage-telemetry" }
@@ -46,6 +47,7 @@ ccusage-test-support = { path = "crates/ccusage-test-support", features = [
 ccusage-zstd = { path = "crates/ccusage-zstd" }
 assert_fs = "1.1.4"
 compact_str = "0.10.0"
+file-id = "0.2.3"
 insta = { version = "1.49.0", features = ["json"] }
 jiff = { version = "1.1.1", default-features = false, features = [
 	"std",
@@ -56,7 +58,7 @@ jiff = { version = "1.1.1", default-features = false, features = [
 memchr = "2.8.4"
 simdutf8 = "0.1.5"
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 minreq = { version = "3.0.0", default-features = false, features = ["https-rustls"] }
 percent-encoding = "2.3.2"
 ring = { version = "0.17.14", default-features = false }
@@ -80,8 +82,9 @@ ureq = { version = "3.6.0", default-features = false, features = [
 	"rustls-no-provider",
 	"rustls-webpki-roots",
 ] }
-zstd = { version = "0.14.5", default-features = false }
-zstd-sys = { version = "2.2.0", default-features = false, features = ["experimental"] }
+windows-sys = { version = "0.101.0", default-features = false }
+zstd = { version = "0.14.6", default-features = false }
+zstd-sys = { version = "2.2.1", default-features = false, features = ["experimental"] }
 
 [profile.release]
 codegen-units = 1

@@ -20,11 +20,11 @@ mod links;
 pub(super) use links::{parse_block_links, parse_line_links};
 
 #[derive(Debug)]
-pub(super) struct ClaudeEntry {
+pub(super) struct ClaudeEntry<P = Arc<str>> {
     pub(super) key: DedupKey,
     pub(super) is_sidechain: bool,
     pub(super) date: IsoDate,
-    pub(super) project: Arc<str>,
+    pub(super) project: P,
     pub(super) usage: TokenUsageRaw,
     pub(super) cost: f64,
     pub(super) model: Option<Arc<str>>,
@@ -59,7 +59,7 @@ impl RecordedCost {
     }
 }
 
-impl DedupEntry for ClaudeEntry {
+impl<P> DedupEntry for ClaudeEntry<P> {
     fn timestamp(&self) -> TimestampMs {
         self.key.timestamp
     }
@@ -275,7 +275,7 @@ impl RawUsageMessage {
 pub(crate) fn parse_usage_line<'a>(
     line: &'a JsonText<'a>,
 ) -> std::result::Result<(ClaudeUsageRecord<'a>, AdvisorLookup), Rejection> {
-    match deserialize_borrowed_usage_line::<RawUsageRecord<'a>>(line) {
+    let (entry, lookup) = match deserialize_borrowed_usage_line::<RawUsageRecord<'a>>(line) {
         Ok(raw) => {
             let entry = raw.decode()?;
             let lookup = AdvisorLookup::for_line(&entry.message.usage);
@@ -287,7 +287,11 @@ pub(crate) fn parse_usage_line<'a>(
                 let lookup = AdvisorLookup::for_progress(&entry.message.usage);
                 (entry, lookup)
             }),
+    }?;
+    if entry.message.usage.invalid_raw {
+        deserialize_borrowed_usage_line::<serde::de::IgnoredAny>(line)?;
     }
+    Ok((entry, lookup))
 }
 
 // NOTE(2026-05-19, #977): Claude Code also writes assistant usage under `data.message.message` in AgentProgress records. Read that envelope for subagent usage.

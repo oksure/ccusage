@@ -13,12 +13,19 @@ scans. Serial reads skip the sizing callback. Streaming discovery starts
 readers as files arrive, up to the planned worker count. Even one reader
 can overlap discovery. A fixed batch needs at least two workers.
 
-Verus checks the permission and worker counts, including the cap for
-grouped files. Tests check which thread runs callbacks. The policy
+Each thread started through a plan consumes a separate `ReadSlot`.
+Neither the plan nor its slots can be copied. Verus checks the initial
+worker count, the cap for grouped files and that issuing a slot consumes
+exactly one available worker. Tests check which thread runs callbacks. The policy
 applies within a source. Independent sources and the native statusline
 have their own scheduling.
 
-## Opening JSONL files
+## Opening log files
+
+The JSON, JSONL and reverse readers check the opened handle before
+reading. On Unix the open is non-blocking so a FIFO substituted after
+discovery cannot stall a worker. A link to a regular source is still
+valid. The same metadata supplies the read stamp or the initial length.
 
 An adapter selects a fixed decoder or opts into `MigratingJsonl`.
 Only Codex uses the latter. If opening a discovered rollout returns
@@ -37,6 +44,14 @@ Taking one item preserves the other items. The queue returns no work exactly
 when both collections are empty. Fixtures test early termination by the
 visitor, filesystem identity resolution, duplicate suppression and directory
 entry order.
+
+## Parent chains
+
+[Parent traversal](src/lineage.rs) resolves each reachable node once per
+call. An adapter supplies the parent relation, how to inherit a result
+and how to resolve a cycle. Only the repeated suffix is a cycle. Its
+descendants inherit the shared result. Recompute after changing the
+relation or the set of records that count towards a result.
 
 ## SQLite readers
 

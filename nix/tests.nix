@@ -14,9 +14,7 @@ in
     let
       inherit (config.packages.ccusage.passthru) commonArgs;
       testSrc = import ./rust-src.nix { inherit lib root; };
-    in
-    {
-      packages.ccusage-tests = craneLib.cargoTest (
+      testArgs =
         commonArgs
         // testArtifacts.consumerArgs
         // {
@@ -27,11 +25,27 @@ in
           inherit (testArtifacts) cargoArtifacts;
           passthru = { inherit (testArtifacts) cargoArtifacts; };
           doCheck = true;
-          cargoExtraArgs = "--workspace";
           TZDIR = "${pkgs.tzdata}/share/zoneinfo";
           preBuild = ''
             export HOME=$(mktemp -d)
           '';
+        };
+    in
+    {
+      packages.ccusage-tests = craneLib.cargoTest (
+        testArgs
+        // {
+          cargoExtraArgs = "--workspace";
+          postCheck = ''
+            cargo test --locked --offline --package ccusage-effects --no-default-features
+          '';
+        }
+      );
+      checks.ccusage-profiler-tests = craneLib.cargoTest (
+        testArgs
+        // {
+          pnameSuffix = "-profiler";
+          cargoExtraArgs = "--package ccusage-core --package ccusage --features ccusage-core/profiling,ccusage/profiling";
         }
       );
     };

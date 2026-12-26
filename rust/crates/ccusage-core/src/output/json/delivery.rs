@@ -30,7 +30,7 @@ pub(crate) enum Output {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) trait Report {
+pub(crate) trait Report: Sized {
     type Error;
 
     #[cfg(verus_keep_ghost)]
@@ -45,128 +45,74 @@ pub(crate) trait Report {
     fn redact(&mut self);
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires !(old(self).output() is Delivered),
-        ensures final(self).output() == Output::Delivered(
-            old(self).output() == Output::Redacted, None, result.is_ok()),
+        requires !(old(request).report.output() is Delivered),
+        ensures final(request).report.output() == Output::Delivered(
+            old(request).report.output() == Output::Redacted, None, result.is_ok()),
     ))]
-    fn stdout(&mut self) -> Result<(), Self::Error>;
+    fn stdout(request: &mut Prepared<'_, Self>) -> Result<(), Self::Error>;
 
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires !(old(self).output() is Delivered),
-        ensures final(self).output() == Output::Delivered(
-            old(self).output() == Output::Redacted, Some(filter@), result.is_ok()),
+        requires !(old(request).report.output() is Delivered),
+        ensures final(request).report.output() == Output::Delivered(
+            old(request).report.output() == Output::Redacted, Some(filter@), result.is_ok()),
     ))]
-    fn jq(&mut self, filter: &str) -> Result<(), Self::Error>;
+    fn jq(request: &mut Prepared<'_, Self>, filter: &str) -> Result<(), Self::Error>;
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Prepared<'a, R> {
+    report: R,
+    destination: Destination<'a>,
+}
+
+impl<R> Prepared<'_, R> {
+    pub(crate) fn report(&self) -> &R {
+        &self.report
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(request =>
+    requires report.output() == Output::Original,
+    ensures
+        request.destination == destination,
+        request.report.output() == if no_cost { Output::Redacted } else { Output::Original },
+        !no_cost ==> request.report == report,
+))]
+pub(crate) fn prepare<R: Report>(
+    mut report: R,
+    no_cost: bool,
+    destination: Destination<'_>,
+) -> Prepared<'_, R> {
+    if no_cost {
+        report.redact();
+    }
+    Prepared {
+        report,
+        destination,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires old(report).output() == Output::Original,
-    ensures final(report).output() == Output::Delivered(
-        no_cost,
-        match destination {
+    requires !(old(request).report.output() is Delivered),
+    ensures final(request).report.output() == Output::Delivered(
+        old(request).report.output() == Output::Redacted,
+        match old(request).destination {
             Destination::Stdout => None,
             Destination::Jq(query) => Some(query@),
         },
         result.is_ok(),
     ),
 ))]
-pub(crate) fn emit<R: Report>(
-    report: &mut R,
-    no_cost: bool,
-    destination: Destination<'_>,
-) -> Result<(), R::Error> {
-    if no_cost {
-        report.redact();
-    }
-    match destination {
-        Destination::Stdout => report.stdout(),
-        Destination::Jq(filter) => report.jq(filter),
-    }
-}
-
-#[cfg(verus_keep_ghost)]
-#[verus_verify]
-pub(crate) enum Phase {
-    Started,
-    Closed(bool),
-    Waited(bool, bool),
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub(crate) trait Pipe {
-    type Error;
-
-    #[cfg(verus_keep_ghost)]
-    verus! {
-        uninterp spec fn phase(&self) -> Phase;
-    }
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires old(self).phase() == Phase::Started,
-        ensures final(self).phase() == Phase::Closed(result.is_ok()),
-    ))]
-    fn write_and_close(&mut self) -> Result<(), Self::Error>;
-
-    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-        requires old(self).phase() is Closed,
-        ensures final(self).phase() == Phase::Waited(old(self).phase() == Phase::Closed(true), result.is_ok()),
-    ))]
-    fn wait(&mut self) -> Result<(), Self::Error>;
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires old(pipe).phase() == Phase::Started,
-    ensures
-        final(pipe).phase() is Waited,
-        result.is_ok() == (final(pipe).phase() == Phase::Waited(true, true)),
-))]
-pub(crate) fn deliver<P: Pipe>(pipe: &mut P) -> Result<(), P::Error> {
-    let write = pipe.write_and_close();
-    // NOTE(2026-12-25): A filter may reject the program before reading stdin. Prefer its diagnostic to the resulting broken pipe.
-    match pipe.wait() {
-        Ok(()) => write,
-        Err(error) => Err(error),
+pub(crate) fn emit<R: Report>(request: &mut Prepared<'_, R>) -> Result<(), R::Error> {
+    match request.destination {
+        Destination::Stdout => R::stdout(request),
+        Destination::Jq(filter) => R::jq(request, filter),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    struct Stub {
-        write: Result<(), &'static str>,
-        wait: Result<(), &'static str>,
-        calls: Vec<&'static str>,
-    }
-
-    impl Pipe for Stub {
-        type Error = &'static str;
-
-        fn write_and_close(&mut self) -> Result<(), Self::Error> {
-            self.calls.push("close");
-            self.write
-        }
-
-        fn wait(&mut self) -> Result<(), Self::Error> {
-            self.calls.push("wait");
-            self.wait
-        }
-    }
-
-    #[test]
-    fn every_delivery_closes_then_waits_and_reports_filter_failure_first() {
-        for write in [Ok(()), Err("write")] {
-            for wait in [Ok(()), Err("wait")] {
-                let mut pipe = Stub {
-                    write,
-                    wait,
-                    calls: Vec::new(),
-                };
-                assert_eq!(deliver(&mut pipe), wait.and(write));
-                assert_eq!(pipe.calls, ["close", "wait"]);
-            }
-        }
-    }
+    use super::{Destination, route};
 
     #[test]
     fn only_a_filter_selects_a_process() {

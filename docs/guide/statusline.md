@@ -30,7 +30,7 @@ In auto mode, changes to a Codex home's configured service tier update fallback 
 🤖 GPT-6 Sol (medium) | Est. $0.23 session / $1.23 today | 15,000 tokens
 ```
 
-Codex refreshes the resource approximately once per second. Log aggregation runs in the background: the provider shows a loading message initially and keeps the last completed summary while refreshing, so a slow log scan does not block native rendering. Each thread has its own cached display. ccusage reuses its existing model, service-tier, fork and pricing calculations, with embedded pricing and `pricingOverrides` and no network requests. No MCP SDK or additional runtime is bundled, and the app-only tool is excluded from model-facing tool declarations.
+Codex refreshes the resource approximately once per second. Log aggregation runs in the background: the provider shows a loading message initially and keeps the last completed summary while refreshing, so a slow log scan does not block native rendering. Each thread has its own cached display. When you switch threads, ccusage can reuse today’s total while the log files, date, time zone, configured service tier and `--speed` setting stay the same. It still loads the new thread’s session total. ccusage reuses its existing model, service-tier, fork and pricing calculations, with embedded pricing and `pricingOverrides` and no network requests. No MCP SDK or additional runtime is bundled, and the app-only tool is excluded from model-facing tool declarations.
 
 For a custom Codex home, set its path explicitly in the MCP server registration, as Codex does not inherit `CODEX_HOME` into MCP servers by default:
 
@@ -195,6 +195,16 @@ The statusline command:
 - **Uses offline mode by default** for instant response times without network dependencies
 - Can be configured to use online mode with `--no-offline` for latest pricing data
 - Sends the anonymous daily [telemetry](/guide/telemetry) ping at most once per UTC day without printing a notice, from a detached background process so the statusline never waits for it. Opt out with `ccusage telemetry disable`, `CCUSAGE_TELEMETRY_DISABLED=1`, or an explicit `--offline`
+
+#### Cached history
+
+With `--cache`, ccusage can reuse the totals it calculated from local logs. Each invocation still reads the current Claude Code hook for the model, effort, reported cost and context usage. It also updates the time left in the active block. The [cost source](#cost-source-options) determines which session cost you see.
+
+A change to the tracked transcript, data roots, local day, pricing overrides or required cost calculation can invalidate the history before the refresh interval ends. Changes in other sessions can take until the next refresh to appear. Use `--no-cache` to bypass both caches.
+
+On Unix, ccusage also keeps an index of older transcripts for up to five minutes. It checks file metadata on every refresh, rereads the active transcript and recalculates costs. The index stores no prices or message text. A rewrite that preserves a file’s identity, size and timestamps can escape detection while the index is in use.
+
+When Claude Code supplies the session cost, ccusage can skip older files based on their modification time and the timestamps near the end of each file. This applies even with `--no-cache`. If you insert recent entries into the middle of an old transcript, update its modification time so the next scan includes it.
 
 ### Beta Notice
 

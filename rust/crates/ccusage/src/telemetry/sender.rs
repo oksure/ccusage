@@ -7,12 +7,13 @@ use std::{
 };
 
 use ccusage_cli::{AGENTS, AgentReportKind};
+use ccusage_effects::{Effect, Handler};
 use ccusage_telemetry::Ping;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ENDPOINT, Eligible, Permit, State, StateLock, env_disabled, env_var, load_state, payload,
-    policy, save_state, state_path, truthy, unix_seconds,
+    ENDPOINT, Eligible, State, StateLock, env_disabled, env_var, load_state, payload, policy,
+    reservation::ReservedPing, save_state, state_path, truthy, unix_seconds,
 };
 
 const SENDER_VAR: &str = "CCUSAGE_TELEMETRY_SENDER";
@@ -62,6 +63,10 @@ pub(crate) struct ApprovedPing {
     payload: Ping,
 }
 
+impl Effect for ApprovedPing {
+    type Output = io::Result<()>;
+}
+
 impl ApprovedPing {
     pub(crate) fn into_payload(self) -> Ping {
         self.payload
@@ -84,7 +89,7 @@ fn route(
     )
 }
 
-pub(crate) fn run_sender() -> bool {
+pub(crate) fn run_sender(sender: &impl Handler<ApprovedPing>) -> bool {
     match route(
         env_var,
         || env::args_os().skip(1).eq([OsStr::new(SENDER_FLAG)]),
@@ -97,7 +102,7 @@ pub(crate) fn run_sender() -> bool {
                 && let Some(path) = state_path()
                 && let Some(ping) = claim_ping(&path, eligible, request, unix_seconds, save_state)
             {
-                let _ = crate::http::post_ping(ping);
+                let _ = sender.handle(ping);
             }
             true
         }
@@ -109,11 +114,11 @@ fn claim_ping(
     eligible: Eligible,
     request: Request,
     now: impl FnOnce() -> u64,
-    save: impl FnOnce(&Path, &State) -> io::Result<()>,
+    save: impl FnOnce(&StateLock, &State) -> io::Result<()>,
 ) -> Option<ApprovedPing> {
     // NOTE(2026-12-25): The foreground command has already reserved this day. A detached sender that skips a busy lock would lose the only claim.
-    let _lock = StateLock::acquire(path).ok()?;
-    let mut state = load_state(path).ok()?;
+    let lock = StateLock::acquire(path).ok()?;
+    let mut state = load_state(lock.path()).ok()?;
     let claim = policy::claim(
         eligible,
         state.enabled,
@@ -123,32 +128,36 @@ fn claim_ping(
         state.last_sent_day,
         &mut state.pending_day,
     )?;
-    save(path, &state).ok()?;
+    save(&lock, &state).ok()?;
     Some(ApprovedPing {
         _claim: claim,
         payload: payload(&request.id, request.command),
     })
 }
 
+pub(super) struct Launcher;
+
 // NOTE(2026-11-25): A sender thread dies when the command exits, and statusline exits within milliseconds. A detached process lets the request finish without delaying any command.
-pub(super) fn spawn(_permit: Permit, request: Request) -> io::Result<()> {
-    let body = serde_json::to_vec(&request)?;
-    let mut command = std::process::Command::new(env::current_exe()?);
-    command
-        .arg(SENDER_FLAG)
-        .env(SENDER_VAR, "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    detach(&mut command);
-    let mut child = command.spawn()?;
-    let written = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("sender stdin is unavailable"))
-        .and_then(|mut stdin| stdin.write_all(&body));
-    ccusage_core::parallel::spawn_worker(move || child.wait());
-    written
+impl Handler<ReservedPing> for Launcher {
+    fn handle(&self, ping: ReservedPing) -> io::Result<()> {
+        let body = ping.into_body()?;
+        let mut command = std::process::Command::new(env::current_exe()?);
+        command
+            .arg(SENDER_FLAG)
+            .env(SENDER_VAR, "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        detach(&mut command);
+        let mut child = command.spawn()?;
+        let written = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("sender stdin is unavailable"))
+            .and_then(|mut stdin| stdin.write_all(&body));
+        ccusage_core::parallel::spawn_worker(move || child.wait());
+        written
+    }
 }
 
 #[cfg(unix)]
@@ -274,7 +283,7 @@ mod tests {
     fn detached_senders_share_one_claim_even_under_contention() {
         let fixture = Fixture::new();
         let path = fixture.path("state.json");
-        save_state(&path, &reserved()).unwrap();
+        save_state(&StateLock::acquire(&path).unwrap(), &reserved()).unwrap();
         let held = StateLock::acquire(&path).unwrap();
         let ready = std::sync::Barrier::new(5);
         let sent = std::thread::scope(|scope| {
@@ -302,7 +311,7 @@ mod tests {
     fn a_saved_claim_can_only_be_used_once() {
         let fixture = Fixture::new();
         let path = fixture.path("state.json");
-        save_state(&path, &reserved()).unwrap();
+        save_state(&StateLock::acquire(&path).unwrap(), &reserved()).unwrap();
         assert!(
             claim_ping(
                 &path,
@@ -373,7 +382,7 @@ mod tests {
             (reserved(), NOW - 1),
             (reserved(), NOW + 86_400),
         ] {
-            save_state(&path, &state).unwrap();
+            save_state(&StateLock::acquire(&path).unwrap(), &state).unwrap();
             assert!(
                 claim_ping(
                     &path,

@@ -1,12 +1,9 @@
-use std::sync::Arc;
-
 use ccusage_core::{
     DEFAULT_RECENT_DAYS, MILLIS_PER_DAY, ReportWindow, Result, SessionAccumulator, TimestampMs,
     UsageSummary,
     cli::{
         AgentReportKind, BlocksArgs, ClaudeReport, DailyArgs, SessionArgs, SharedArgs, SortOrder,
     },
-    fast::FxHashMap,
     json_output, print_usage_table, sort_report_rows,
     summary::{Bucket, summarize_bucket, summarize_by_day},
     summary_period, totals_json,
@@ -18,7 +15,9 @@ use crate::{
         block_json, filter_blocks_by_date, identify_session_blocks, print_active_block_detail,
         print_blocks_table, sort_blocks,
     },
-    load_daily_summaries, load_entries, load_entries_since,
+    daily::session::load_session_rows,
+    load::load_block_entries,
+    load_daily_summaries, load_entries_since,
 };
 
 mod json;
@@ -77,11 +76,16 @@ fn run_daily(args: DailyArgs, project: Option<&str>) -> Result<()> {
 }
 
 fn run_bucket(shared: SharedArgs, bucket: Bucket, project: Option<&str>) -> Result<()> {
-    let entries = load_entries_since(&shared, project)?
-        .into_iter()
-        .map(|entry| entry.entry)
-        .collect::<Vec<_>>();
-    let mut daily = summarize_by_day(&entries)?;
+    // NOTE(2026-12-25): The compact reader skips scan statistics. Keep the full loader so --debug reports file and deduplication counts.
+    let mut daily = if shared.debug {
+        let entries = load_entries_since(&shared, project)?
+            .into_iter()
+            .map(|entry| entry.entry)
+            .collect::<Vec<_>>();
+        summarize_by_day(&entries)?
+    } else {
+        load_daily_summaries(&shared, project, false)?
+    };
     sort_report_rows(
         &mut daily,
         AgentReportKind::Daily,
@@ -165,38 +169,12 @@ fn run_session(args: SessionArgs, project: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn load_session_rows(shared: &SharedArgs, project: Option<&str>) -> Result<Vec<UsageSummary>> {
-    let entries = load_entries_since(shared, project)?;
-    let mut grouped = Vec::<SessionAccumulator>::new();
-    let mut group_indexes = FxHashMap::<(Arc<str>, Arc<str>), usize>::default();
-    for entry in &entries {
-        let key = (
-            Arc::clone(&entry.project_path),
-            Arc::clone(&entry.session_id),
-        );
-        let index = *group_indexes.entry(key).or_insert_with(|| {
-            let index = grouped.len();
-            grouped.push(SessionAccumulator::default());
-            index
-        });
-        grouped[index].add_entry(entry);
-    }
-
-    let mut rows = Vec::with_capacity(grouped.len());
-    for group in grouped {
-        rows.push(group.into_summary()?);
-    }
-    Ok(rows)
-}
-
 fn run_session_id(id: &str, shared: &SharedArgs) -> Result<()> {
-    let entries = load_entries_since(shared, None)?;
-    let mut session_entries = entries
-        .into_iter()
-        .filter(|entry| {
-            entry.recorded_session_id.as_deref() == Some(id) || entry.session_id.as_ref() == id
-        })
-        .collect::<Vec<_>>();
+    let mut entries = load_entries_since(shared, None)?;
+    entries.retain(|entry| {
+        entry.recorded_session_id.as_deref() == Some(id) || entry.session_id.as_ref() == id
+    });
+    let mut session_entries = entries.iter().collect::<Vec<_>>();
     session_entries.sort_by_key(|entry| entry.timestamp);
 
     if session_entries.is_empty() {
@@ -209,7 +187,7 @@ fn run_session_id(id: &str, shared: &SharedArgs) -> Result<()> {
     }
 
     let mut session = SessionAccumulator::default();
-    for entry in &session_entries {
+    for &entry in &session_entries {
         session.add_entry(entry);
     }
     let mut summary = session.into_summary()?;
@@ -258,8 +236,8 @@ fn run_blocks(args: BlocksArgs, project: Option<&str>) -> Result<()> {
     let session_duration = args.session_length;
     let shared = args.shared.clone();
     let now = shared.clock.now().into();
-    let entries = load_entries(&shared, project)?;
-    let mut blocks = identify_session_blocks(entries, session_duration, now)?;
+    let entries = load_block_entries(&shared, project)?;
+    let mut blocks = identify_session_blocks(&entries, session_duration, now)?;
     let window = ReportWindow::from_shared(&shared);
     filter_blocks_by_date(&mut blocks, &window);
     sort_blocks(&mut blocks, &shared.order.unwrap_or_default());

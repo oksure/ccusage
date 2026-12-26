@@ -465,6 +465,49 @@ fn last_stops_at_the_end_of_the_current_period() {
 }
 
 #[test]
+fn pi_counts_artifacts_copied_by_a_cross_project_fork_once_in_every_report() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let seeded = golden::pi::seed_cross_project_fork_artifacts(root);
+    for flags in [vec![], vec!["--single-thread"]] {
+        for (kind, key) in [
+            ("daily", "daily"),
+            ("weekly", "weekly"),
+            ("monthly", "monthly"),
+            ("session", "sessions"),
+        ] {
+            let mut case = Case::new(kind, "", &["pi", kind, "--offline", "--json"]);
+            case.args
+                .extend(flags.iter().map(|flag| (*flag).to_string()));
+            let output = run_case(root, &seeded, &case);
+            assert_eq!(output.exit, "0", "{}", output.stderr);
+            let report: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+            assert_eq!(report["totals"]["inputTokens"], 1777, "{kind} {flags:?}");
+            assert_eq!(report["totals"]["totalCost"], 0.005, "{kind} {flags:?}");
+            if kind == "session" {
+                let rows = report[key]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        (
+                            row["projectPath"].as_str().unwrap(),
+                            row["sessionId"].as_str().unwrap(),
+                            row["inputTokens"].as_u64().unwrap(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    rows,
+                    [("--work--", "parent", 1000), ("--work--", "0-Task", 777)],
+                    "{flags:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn pi_tied_fork_keeps_the_first_path_in_both_read_modes() {
     for parent_first in [true, false] {
         let fixture = Fixture::new();
@@ -483,6 +526,48 @@ fn pi_tied_fork_keeps_the_first_path_in_both_read_modes() {
             assert_eq!(rows[0]["totalCost"], 0.003);
             assert!(rows[0]["modelBreakdowns"][0].get("storedCost").is_none());
         }
+    }
+}
+
+#[test]
+fn pi_fork_of_fork_counts_copies_once_when_an_older_ancestor_is_missing() {
+    let fixture = Fixture::new();
+    let root = fixture.root();
+    let seeded = golden::pi::seed_fork_of_fork_with_missing_root(root);
+    for threads in [&[][..], &["--single-thread"][..]] {
+        let report = |kind: &'static str| {
+            let mut case = Case::new(kind, "", &["pi", kind, "--offline", "--json"]);
+            case.args
+                .extend(threads.iter().map(|arg| (*arg).to_string()));
+            let output = run_case(root, &seeded, &case);
+            assert_eq!(output.exit, "0", "{kind} {threads:?}: {}", output.stderr);
+            serde_json::from_str::<serde_json::Value>(&output.stdout).unwrap()
+        };
+        for kind in ["daily", "weekly", "monthly", "session"] {
+            assert_eq!(
+                report(kind)["totals"]["inputTokens"],
+                1500,
+                "{kind} {threads:?}"
+            );
+        }
+        let session = report("session");
+        let mut sessions = session["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["sessionId"].as_str().unwrap().to_string(),
+                    row["inputTokens"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        sessions.sort();
+        assert_eq!(
+            sessions,
+            [("chain".to_string(), 300), ("fork".to_string(), 1200)],
+            "{threads:?}"
+        );
     }
 }
 
@@ -797,7 +882,7 @@ fn all_agents_unified() {
 }
 
 #[test]
-#[ignore = "writes into CCUSAGE_GOLDEN_FIXTURE_DIR; run by diff-refs.bb"]
+#[ignore = "writes into CCUSAGE_GOLDEN_FIXTURE_DIR; run by diff-refs"]
 fn export_golden_fixture() {
     let dir = Environment::current()
         .var_os("CCUSAGE_GOLDEN_FIXTURE_DIR")

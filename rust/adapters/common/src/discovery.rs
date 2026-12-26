@@ -11,7 +11,7 @@ const PLAIN_PATH_BACKLOG: usize = 1024;
 
 #[derive(Clone, Copy)]
 enum ReadWorkload {
-    PlainPaths,
+    PlainPaths(usize),
     GroupedFiles,
 }
 
@@ -25,12 +25,23 @@ pub type DiscoverFiles<'a> = dyn FnMut(&mut dyn FnMut(usize, PathBuf)) + 'a;
 
 pub fn read_discovered_paths<T: Send>(
     single_thread: bool,
+    discover: impl FnMut(&mut dyn FnMut(PathBuf)),
+    read: impl Fn(&PathBuf) -> T + Sync,
+) -> Vec<(PathBuf, T)> {
+    read_discovered_paths_with_limit(single_thread, usize::MAX, discover, read)
+}
+
+/// Limits background readers while discovery runs. A zero limit or
+/// single-threaded run visits every path on the calling thread.
+pub fn read_discovered_paths_with_limit<T: Send>(
+    single_thread: bool,
+    limit: usize,
     mut discover: impl FnMut(&mut dyn FnMut(PathBuf)),
     read: impl Fn(&PathBuf) -> T + Sync,
 ) -> Vec<(PathBuf, T)> {
     collect_discovered(
         single_thread,
-        ReadWorkload::PlainPaths,
+        ReadWorkload::PlainPaths(limit),
         &mut |emit| discover(&mut |path| emit(0, path)),
         |file| {
             let result = read(&file.path);
@@ -68,7 +79,7 @@ fn collect_discovered<T: Send>(
         thread::available_parallelism().map_or(1, usize::from)
     };
     let count = match workload {
-        ReadWorkload::PlainPaths => available,
+        ReadWorkload::PlainPaths(limit) => available.min(limit),
         ReadWorkload::GroupedFiles => grouped_workers(available),
     };
     let Some(readers) = plan_reads(single_thread, count, None) else {
@@ -106,14 +117,14 @@ type ConsumeFiles<'a> = dyn Fn(&mut dyn Iterator<Item = DiscoveredFile>) + Sync 
 
 #[inline(never)]
 fn read_discovered_in_parallel(
-    readers: ReadWorkers,
+    mut readers: ReadWorkers,
     workload: ReadWorkload,
     discover: &mut DiscoverFiles<'_>,
     consume: &ConsumeFiles<'_>,
 ) {
     let workers = readers.count();
     let capacity = match workload {
-        ReadWorkload::PlainPaths => PLAIN_PATH_BACKLOG,
+        ReadWorkload::PlainPaths(_) => PLAIN_PATH_BACKLOG,
         ReadWorkload::GroupedFiles => workers,
     };
     let queue = &WorkQueue::new(capacity, workers);
@@ -122,17 +133,15 @@ fn read_discovered_in_parallel(
             queue,
             producer: true,
         };
-        let mut started = 0;
         index_discovered(discover, &mut |file| {
-            if started < workers {
-                readers.spawn(scope, || {
+            if let Some(slot) = readers.take_slot() {
+                slot.spawn(scope, || {
                     let _worker = QueueLifetime {
                         queue,
                         producer: false,
                     };
                     consume(&mut std::iter::from_fn(|| queue.pop()));
                 });
-                started += 1;
             }
             queue.push(file);
         });

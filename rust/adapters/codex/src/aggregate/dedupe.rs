@@ -1,3 +1,4 @@
+use ccusage_adapter_common::{Split, fold_parents, map_parallel};
 use ccusage_core::PricingMap;
 use std::{
     collections::BTreeMap,
@@ -12,7 +13,7 @@ use smallvec::SmallVec;
 use crate::{
     CodexGroup, CodexServiceTier, CodexTokenUsageEvent, Result,
     cli::{AgentReportKind, SharedArgs, WeekDay},
-    fast::FxHashMap,
+    fast::{FxHashMap, FxHashSet},
     merge_codex_service_tiers,
     types::ConfiguredTiers,
 };
@@ -34,6 +35,8 @@ struct CodexUsageKey {
 const _: () = assert!(size_of::<CodexUsageKey>() == 64);
 
 mod occurrences;
+#[cfg(test)]
+mod tests;
 use occurrences::{CodexFileOccurrences, paired_copies, record_occurrence};
 
 pub(super) struct CodexEventProvenance {
@@ -143,34 +146,39 @@ impl CodexLineage {
             .or_insert_with(|| CompactString::new(parent));
     }
 
-    fn ancestors(&self, session: StringId) -> Vec<&CompactString> {
-        let mut ancestors = Vec::new();
-        let mut thread = self.threads.get(&session);
-        while let Some(parent) = thread.and_then(|thread| self.parents.get(thread)) {
-            if ancestors.contains(&parent) {
-                break;
-            }
-            ancestors.push(parent);
-            thread = Some(parent);
-        }
-        ancestors
-    }
-
     // NOTE(2026-11-20, #2208): A fork and its ancestors each send their own requests after the fork, while unrelated sessions with the same recordless usage hold copies of one request. Matches at the same fork depth never descend from one another, so each depth counts once.
     fn fork_depths(&self, sessions: &[StringId], related: &[StringId]) -> Vec<usize> {
-        let threads = sessions
-            .iter()
-            .chain(related)
-            .filter_map(|session| self.threads.get(session))
-            .collect::<Vec<_>>();
-        sessions
+        if self.parents.is_empty() {
+            return vec![0; sessions.len()];
+        }
+        let mut participants = FxHashSet::default();
+        let parents = sessions
             .iter()
             .map(|session| {
-                self.ancestors(*session)
-                    .into_iter()
-                    .filter(|ancestor| threads.contains(ancestor))
-                    .count()
+                let thread = self.threads.get(session)?;
+                participants.insert(thread);
+                self.parents.get(thread)
             })
+            .collect::<Vec<_>>();
+        participants.extend(
+            related
+                .iter()
+                .filter_map(|session| self.threads.get(session)),
+        );
+        let depths = fold_parents(
+            parents.iter().copied().flatten(),
+            |thread| self.parents.get(thread),
+            |thread, depth| depth.unwrap_or(0) + usize::from(participants.contains(thread)),
+            |cycle| {
+                cycle
+                    .iter()
+                    .filter(|thread| participants.contains(**thread))
+                    .count()
+            },
+        );
+        parents
+            .into_iter()
+            .map(|parent| parent.map_or(0, |thread| depths[thread]))
             .collect()
     }
 
@@ -179,20 +187,32 @@ impl CodexLineage {
         attributions: Vec<CodexAttribution>,
         related: &[StringId],
     ) -> Vec<CodexAttribution> {
+        if self.parents.is_empty() {
+            return attributions
+                .into_iter()
+                .reduce(|mut first, next| {
+                    first.merge(next);
+                    first
+                })
+                .into_iter()
+                .collect();
+        }
         let sessions = attributions
             .iter()
             .map(|attribution| attribution.session)
             .collect::<Vec<_>>();
         let depths = self.fork_depths(&sessions, related);
-        let mut requests = Vec::<(usize, CodexAttribution)>::new();
+        let mut requests = Vec::<CodexAttribution>::new();
+        let mut by_depth = FxHashMap::<usize, usize>::default();
         for (depth, attribution) in depths.into_iter().zip(attributions) {
-            if let Some((_, request)) = requests.iter_mut().find(|(level, _)| *level == depth) {
-                request.merge(attribution);
+            if let Some(&index) = by_depth.get(&depth) {
+                requests[index].merge(attribution);
             } else {
-                requests.push((depth, attribution));
+                by_depth.insert(depth, requests.len());
+                requests.push(attribution);
             }
         }
-        requests.into_iter().map(|(_, request)| request).collect()
+        requests
     }
 }
 
@@ -202,6 +222,7 @@ struct CodexDedupeMap {
     responses: FxHashMap<CompactString, CodexResponseUsage>,
     recorded: FxHashMap<CodexUsageKey, SmallVec<[CodexRecordedUsage; 1]>>,
     other_sessions: FxHashMap<CodexUsageKey, Vec<CodexAttribution>>,
+    copy_indexes: FxHashMap<CodexUsageKey, FxHashMap<StringId, usize>>,
 }
 
 impl CodexDedupeMap {
@@ -212,16 +233,29 @@ impl CodexDedupeMap {
         };
         if existing.session == attribution.session {
             existing.merge(attribution);
+            return;
+        }
+        let sessions = self.other_sessions.entry(key).or_default();
+        // NOTE(2026-12-26): Mirrors usually add one copy. Bound the linear scan without allocating a separate table for every mirrored event.
+        let position = if sessions.len() < 8 {
+            sessions
+                .iter()
+                .position(|item| item.session == attribution.session)
+                .unwrap_or(sessions.len())
         } else {
-            let sessions = self.other_sessions.entry(key).or_default();
-            if let Some(session) = sessions
-                .iter_mut()
-                .find(|session| session.session == attribution.session)
-            {
-                session.merge(attribution);
-            } else {
-                sessions.push(attribution);
-            }
+            let index = self.copy_indexes.entry(key).or_insert_with(|| {
+                sessions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (item.session, i))
+                    .collect()
+            });
+            *index.entry(attribution.session).or_insert(sessions.len())
+        };
+        if let Some(copy) = sessions.get_mut(position) {
+            copy.merge(attribution);
+        } else {
+            sessions.push(attribution);
         }
     }
 
@@ -234,10 +268,15 @@ impl CodexDedupeMap {
             responses,
             mut recorded,
             mut other_sessions,
+            copy_indexes,
         } = self;
+        drop(copy_indexes);
         let mut pairing_sessions = FxHashMap::<CodexUsageKey, Vec<StringId>>::default();
         // NOTE(2026-11-20, #2366): A recordless occurrence can only be a copy of a named request at the same fork depth. A fork's own request that shares a signature with an ancestor's recorded request is a separate request.
         for (&signature, requests) in &mut recorded {
+            if usage.is_empty() {
+                break;
+            }
             let mut recordless = Vec::new();
             let mut stand_in = signature;
             while let Some(item) = usage.get(&stand_in) {
@@ -368,8 +407,18 @@ impl CodexDedupeMap {
     }
 }
 
+fn shard_index(key: &impl Hash, width: usize) -> Result<usize> {
+    let mut hasher = FxHasher::default();
+    key.hash(&mut hasher);
+    let count = u64::try_from(width).map_err(|error| crate::cli_error(error.to_string()))?;
+    usize::try_from(hasher.finish() % count).map_err(|error| crate::cli_error(error.to_string()))
+}
+
+const SHARDS_PER_BATCH: usize = 8;
+
 pub(super) struct CodexDedupe<'a> {
     pricing: Option<&'a PricingMap>,
+    window: Option<ccusage_core::ReportWindow>,
     shards: Vec<Mutex<CodexDedupeMap>>,
     models: Mutex<CodexModels>,
     sessions: Mutex<StringInterner<CompactString>>,
@@ -378,10 +427,21 @@ pub(super) struct CodexDedupe<'a> {
 
 impl<'a> CodexDedupe<'a> {
     pub(super) fn new(files: usize, pricing: Option<&'a PricingMap>) -> Self {
-        let count = ccusage_adapter_common::worker_count(false, files);
+        let workers = ccusage_adapter_common::worker_count(false, files);
+        // NOTE(2026-12-26): At one shard per worker a small machine buffers the whole report in one batch. Spread large inputs over at least four batches without adding threads.
+        let count = if workers == 1 {
+            1
+        } else {
+            workers.max(4 * SHARDS_PER_BATCH).min(files)
+        };
+        Self::with_shards(count, pricing)
+    }
+
+    pub(super) fn with_shards(count: usize, pricing: Option<&'a PricingMap>) -> Self {
         Self {
             pricing,
-            shards: (0..count)
+            window: None,
+            shards: (0..count.max(1))
                 .map(|_| Mutex::new(CodexDedupeMap::default()))
                 .collect(),
             models: Mutex::new(CodexModels::default()),
@@ -390,14 +450,15 @@ impl<'a> CodexDedupe<'a> {
         }
     }
 
+    pub(super) fn for_report(mut self, shared: &SharedArgs) -> Self {
+        if super::has_date_bounds(shared) {
+            self.window = Some(ccusage_core::ReportWindow::from_shared(shared));
+        }
+        self
+    }
+
     fn shard(&self, key: &impl Hash) -> Result<&Mutex<CodexDedupeMap>> {
-        let mut hasher = FxHasher::default();
-        key.hash(&mut hasher);
-        let count = u64::try_from(self.shards.len())
-            .map_err(|error| crate::cli_error(error.to_string()))?;
-        let index = usize::try_from(hasher.finish() % count)
-            .map_err(|error| crate::cli_error(error.to_string()))?;
-        Ok(&self.shards[index])
+        Ok(&self.shards[shard_index(key, self.shards.len())?])
     }
 
     pub(super) fn record(
@@ -416,6 +477,15 @@ impl<'a> CodexDedupe<'a> {
             provenance.session = Some(session);
             session
         };
+        // NOTE(2026-12-26): A response can have copies on different dates. All other keys include the timestamp. Preserve session lineage even for skipped rows.
+        if event.response_id.is_none()
+            && self
+                .window
+                .as_ref()
+                .is_some_and(|window| !window.contains_timestamp(event.timestamp))
+        {
+            return Ok(());
+        }
         let mut key = CodexUsageKey {
             timestamp: event.timestamp,
             model: self.intern_model(provenance, &event.model)?,
@@ -522,7 +592,7 @@ impl<'a> CodexDedupe<'a> {
     }
 
     pub(super) fn fold(
-        self,
+        mut self,
         shared: &SharedArgs,
         kind: AgentReportKind,
         start_of_week: WeekDay,
@@ -540,39 +610,105 @@ impl<'a> CodexDedupe<'a> {
             .into_inner()
             .map_err(|_| crate::cli_error("codex lineage poisoned"))?;
         let window = ccusage_core::ReportWindow::from_shared(shared);
-        let mut groups = FxHashMap::<CodexPeriod, CodexGroup>::default();
-        for shard in self.shards {
-            let records = shard
-                .into_inner()
-                .map_err(|_| crate::cli_error("codex dedupe poisoned"))?;
-            for (key, attribution) in records.into_usage(&lineage) {
-                let model = models
-                    .resolved
-                    .values
-                    .get(key.model.index())
-                    .ok_or_else(|| crate::cli_error("missing interned Codex model"))?;
-                let Some(period) = codex_period_for(
-                    key.timestamp,
-                    attribution.session,
-                    kind,
-                    start_of_week,
-                    &window,
-                ) else {
-                    continue;
-                };
-                accumulate_codex_usage_into_group(
-                    groups.entry(period).or_default(),
-                    key.usage,
-                    model,
-                    key.timestamp,
-                    &attribution,
-                );
-            }
-        }
+        type Row = (CodexPeriod, CodexUsageKey, CodexAttribution);
+        let select = |(key, attribution): (CodexUsageKey, CodexAttribution)| {
+            let period = codex_period_for(
+                key.timestamp,
+                attribution.session,
+                kind,
+                start_of_week,
+                &window,
+            )?;
+            Some((period, key, attribution))
+        };
+        let accumulate = |groups: &mut FxHashMap<CodexPeriod, CodexGroup>,
+                          (period, key, attribution): &Row|
+         -> Result<()> {
+            let model = models
+                .resolved
+                .values
+                .get(key.model.index())
+                .ok_or_else(|| crate::cli_error("missing interned Codex model"))?;
+            accumulate_codex_usage_into_group(
+                groups.entry(*period).or_default(),
+                key.usage,
+                model,
+                key.timestamp,
+                attribution,
+            );
+            Ok(())
+        };
+        let poisoned = || crate::cli_error("codex dedupe poisoned");
+        let width = self.shards.len().min(SHARDS_PER_BATCH);
         let mut labeled = BTreeMap::new();
-        for (period, group) in groups {
-            labeled.insert(period.label(kind, &sessions), group);
+        let mut finish = |groups: FxHashMap<CodexPeriod, CodexGroup>| {
+            for (period, group) in groups {
+                labeled.insert(period.label(kind, &sessions), group);
+            }
+        };
+        if shared.single_thread || width == 1 || !enough_to_partition(&mut self.shards)? {
+            let mut groups = FxHashMap::default();
+            for shard in self.shards {
+                let records = shard.into_inner().map_err(|_| poisoned())?;
+                for row in records.into_usage(&lineage).filter_map(select) {
+                    accumulate(&mut groups, &row)?;
+                }
+            }
+            finish(groups);
+            return Ok(labeled);
+        }
+
+        // NOTE(2026-12-26): The serial fold drains these shards in order. Keep that order for each period so the same input maps split pricing batches at the same overflows.
+        let owners = (0..width)
+            .map(|index| (index, Mutex::new(FxHashMap::default())))
+            .collect::<Vec<_>>();
+        for slice in self.shards.chunks(SHARDS_PER_BATCH) {
+            let parts = map_parallel(slice, shared.single_thread, Split::ByCount, |shard| {
+                let records = std::mem::take(&mut *shard.lock().map_err(|_| poisoned())?);
+                let mut buckets = (0..width).map(|_| Vec::new()).collect::<Vec<_>>();
+                for row in records.into_usage(&lineage).filter_map(select) {
+                    buckets[shard_index(&row.0, width)?].push(row);
+                }
+                Ok(buckets)
+            })
+            .into_iter()
+            .collect::<Result<Vec<_>>>()?;
+            map_parallel(
+                &owners,
+                shared.single_thread,
+                Split::ByCount,
+                |(bucket, owner)| -> Result<()> {
+                    let mut groups = owner.lock().map_err(|_| poisoned())?;
+                    for part in &parts {
+                        for row in &part[*bucket] {
+                            accumulate(&mut groups, row)?;
+                        }
+                    }
+                    Ok(())
+                },
+            )
+            .into_iter()
+            .collect::<Result<()>>()?;
+        }
+        for (_, owner) in owners {
+            finish(owner.into_inner().map_err(|_| poisoned())?);
         }
         Ok(labeled)
     }
+}
+
+fn enough_to_partition(shards: &mut [Mutex<CodexDedupeMap>]) -> Result<bool> {
+    const MIN_PARALLEL_ROWS: usize = 16_384;
+    let mut remaining = MIN_PARALLEL_ROWS;
+    for shard in shards {
+        let shard = shard
+            .get_mut()
+            .map_err(|_| crate::cli_error("codex dedupe poisoned"))?;
+        remaining = remaining
+            .saturating_sub(shard.usage.len() + shard.recorded.len() + shard.responses.len());
+        if remaining == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

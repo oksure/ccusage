@@ -2,7 +2,21 @@ use std::path::PathBuf;
 
 use ccusage_test_support::Fixture;
 
-use super::{Split, chunk_file_indexes_by_size, map_parallel, worker_count};
+use super::{Split, chunk_indexes_by_size, map_parallel, worker_count};
+
+#[test]
+fn excess_chunks_run_inline_without_losing_work() {
+    let plan = super::plan_reads(false, 1, None).unwrap();
+    let caller = std::thread::current().id();
+    let done = std::sync::Mutex::new(Vec::new());
+    super::run_chunks(plan, vec![vec![0], vec![1], vec![2]], &|chunk| {
+        let inline = std::thread::current().id() == caller;
+        done.lock().unwrap().push((chunk[0], inline));
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_unstable();
+    assert_eq!(done, [(0, false), (1, true), (2, true)]);
+}
 
 #[test]
 fn balances_file_chunks_by_size() {
@@ -22,7 +36,7 @@ fn balances_file_chunks_by_size() {
     .map(|name| fixture.path(name))
     .collect::<Vec<_>>();
 
-    let chunks = chunk_file_indexes_by_size(&files, 2);
+    let chunks = chunk_indexes_by_size(&files, PathBuf::as_path, 2);
     assert_eq!(chunks.len(), 2);
     let mut indexes = chunks.iter().flatten().copied().collect::<Vec<_>>();
     indexes.sort_unstable();
@@ -67,7 +81,10 @@ fn treats_a_zero_chunk_count_as_one_chunk() {
     let fixture = Fixture::new();
     let files = vec![fixture.write_file("only.txt", "body")];
 
-    assert_eq!(chunk_file_indexes_by_size(&files, 0), vec![vec![0]]);
+    assert_eq!(
+        chunk_indexes_by_size(&files, PathBuf::as_path, 0),
+        vec![vec![0]]
+    );
 }
 
 #[test]

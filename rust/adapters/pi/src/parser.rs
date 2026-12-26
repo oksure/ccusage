@@ -1,7 +1,7 @@
 use ccusage_core::cost::PriceTable;
 use ccusage_core::{
-    cost::{EntryPricing, UsageGranularity, price_entry},
-    pricing::AgentModel,
+    cost::{EntryPricing, UsageGranularity, price_entry, price_entry_on_route},
+    pricing::{AgentModel, BillingRoute, MatchKind},
 };
 use std::{
     borrow::Cow,
@@ -21,11 +21,25 @@ use serde_json::{Value, value::RawValue};
 use crate::{
     LoadedEntry, TokenUsageRaw, cli::CostMode, date_at, fast::LinePrefilter, stored_cost_for_mode,
 };
-use ccusage_adapter_common::{json, jsonl, units::UnitError};
+use ccusage_adapter_common::{
+    billing::{billing_route, host_provider},
+    json, jsonl,
+    units::UnitError,
+};
 use ccusage_core::{Diagnostics, Skip, SkipKind};
 
+mod omp_fill;
+mod provider_pricing;
 mod replay;
 
+use omp_fill::{
+    OmpTokenCounts, RecordedTotalTokens, omp_fills_total, replay_effective_total,
+    replay_total_tokens, reported_total_tokens,
+};
+use provider_pricing::{
+    PiCostMode, PiPricingDecision, PiProviderRoute, ProviderCandidateAction, pricing_decision,
+    provider_candidate_action, use_recorded_cost,
+};
 use replay::{copied_by_entry_id, copied_by_position, entry_links, replay_billed_cost_bits};
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +52,8 @@ struct PiLine<'a> {
     id: Option<String>,
     #[serde(borrow)]
     message: Option<WithUsage<'a, PiMessage>>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    provider: Option<String>,
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     model: Option<String>,
 }
@@ -150,6 +166,8 @@ fn discarded_turn_replacements(links: &[PiEntryLink]) -> HashMap<&str, &str> {
 struct PiMessage {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     role: Option<String>,
+    #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+    provider: Option<String>,
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     model: Option<String>,
 }
@@ -269,7 +287,7 @@ impl<'de> serde::de::Visitor<'de> for MapKeyVisitor {
 
 #[derive(Debug)]
 enum PiUsageField {
-    Object(PiUsage),
+    Object(Box<PiUsage>),
     Malformed,
 }
 
@@ -290,7 +308,7 @@ impl<'de> serde::de::Visitor<'de> for PiUsageFieldVisitor {
 
     fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
         PiUsage::deserialize(serde::de::value::MapAccessDeserializer::new(map))
-            .map(PiUsageField::Object)
+            .map(|usage| PiUsageField::Object(Box::new(usage)))
     }
 
     fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
@@ -319,47 +337,222 @@ impl<'de> serde::de::Visitor<'de> for PiUsageFieldVisitor {
     }
 }
 
+#[derive(Debug, Default)]
+enum JsNumericField {
+    #[default]
+    Missing,
+    Null,
+    Uint(u64),
+    Float(f64),
+    Bool(bool),
+    NonNumeric,
+}
+
+impl JsNumericField {
+    fn is_defined(&self) -> bool {
+        !matches!(self, Self::Missing)
+    }
+
+    fn as_u64_or_zero(&self) -> u64 {
+        match *self {
+            Self::Uint(v) => v,
+            Self::Missing | Self::Null | Self::Float(_) | Self::Bool(_) | Self::NonNumeric => 0,
+        }
+    }
+
+    fn as_js_number(&self) -> Option<f64> {
+        match *self {
+            Self::Missing | Self::Null => Some(0.0),
+            Self::Uint(v) => Some(v as f64),
+            Self::Float(v) => Some(v),
+            Self::Bool(b) => Some(if b { 1.0 } else { 0.0 }),
+            Self::NonNumeric => None,
+        }
+    }
+
+    fn is_exact_u64_or_null(&self) -> bool {
+        matches!(self, Self::Missing | Self::Null | Self::Uint(_))
+    }
+}
+
+fn js_numeric_field<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<JsNumericField, D::Error> {
+    Ok(match Option::<Value>::deserialize(deserializer)? {
+        None => JsNumericField::Null,
+        Some(Value::Number(number)) => {
+            if let Some(u) = number.as_u64() {
+                JsNumericField::Uint(u)
+            } else if let Some(f) = number.as_f64() {
+                JsNumericField::Float(f)
+            } else {
+                JsNumericField::NonNumeric
+            }
+        }
+        Some(Value::Bool(b)) => JsNumericField::Bool(b),
+        Some(_) => JsNumericField::NonNumeric,
+    })
+}
+
 #[derive(Debug, Default, Deserialize)]
 struct PiUsage {
-    #[serde(default, deserialize_with = "jsonl::lenient_u64")]
-    input: u64,
-    #[serde(default, deserialize_with = "jsonl::lenient_u64")]
-    output: u64,
-    #[serde(rename = "cacheRead", default, deserialize_with = "jsonl::lenient_u64")]
-    cache_read: u64,
-    #[serde(
-        rename = "cacheWrite",
-        default,
-        deserialize_with = "jsonl::lenient_u64"
-    )]
-    cache_write: u64,
+    #[serde(default, deserialize_with = "js_numeric_field")]
+    input: JsNumericField,
+    #[serde(default, deserialize_with = "js_numeric_field")]
+    output: JsNumericField,
+    #[serde(rename = "cacheRead", default, deserialize_with = "js_numeric_field")]
+    cache_read: JsNumericField,
+    #[serde(rename = "cacheWrite", default, deserialize_with = "js_numeric_field")]
+    cache_write: JsNumericField,
     #[serde(
         rename = "totalTokens",
         default,
-        deserialize_with = "jsonl::lenient_u64"
+        deserialize_with = "recorded_total_tokens"
     )]
-    total_tokens: u64,
+    total_tokens: RecordedTotalTokens,
     #[serde(default, deserialize_with = "cost_object")]
     cost: Option<PiCost>,
+    #[serde(default, deserialize_with = "jsonl::lenient_object")]
+    orchestration: Option<PiOrchestrationUsage>,
+}
+
+impl PiUsage {
+    fn is_complete_for_omp(&self) -> bool {
+        self.input.is_defined()
+            && self.output.is_defined()
+            && self.cache_read.is_defined()
+            && self.cache_write.is_defined()
+            && self.total_tokens != RecordedTotalTokens::Missing
+            && self.cost.as_ref().is_some_and(PiCost::is_complete_for_omp)
+    }
+
+    fn omp_token_counts(&self) -> OmpTokenCounts {
+        let orchestration = self.orchestration.as_ref();
+        OmpTokenCounts {
+            input: self.input.as_u64_or_zero(),
+            output: self.output.as_u64_or_zero(),
+            cache_read: self.cache_read.as_u64_or_zero(),
+            cache_write: self.cache_write.as_u64_or_zero(),
+            orchestration_input: orchestration.map_or(0, |o| o.input.as_u64_or_zero()),
+            orchestration_cache_read: orchestration.map_or(0, |o| o.cache_read.as_u64_or_zero()),
+            orchestration_output: orchestration.map_or(0, |o| o.output.as_u64_or_zero()),
+        }
+    }
+
+    fn all_sum_components_are_exact_u64(&self) -> bool {
+        let orchestration = self.orchestration.as_ref();
+        self.input.is_exact_u64_or_null()
+            && self.output.is_exact_u64_or_null()
+            && self.cache_read.is_exact_u64_or_null()
+            && self.cache_write.is_exact_u64_or_null()
+            && orchestration.is_none_or(|o| {
+                o.input.is_exact_u64_or_null()
+                    && o.cache_read.is_exact_u64_or_null()
+                    && o.output.is_exact_u64_or_null()
+            })
+    }
+
+    fn js_filled_total_tokens(&self) -> u64 {
+        let orchestration = self.orchestration.as_ref();
+        let terms = [
+            self.input.as_js_number(),
+            self.output.as_js_number(),
+            self.cache_read.as_js_number(),
+            self.cache_write.as_js_number(),
+            orchestration.map_or(Some(0.0), |o| o.input.as_js_number()),
+            orchestration.map_or(Some(0.0), |o| o.cache_read.as_js_number()),
+            orchestration.map_or(Some(0.0), |o| o.output.as_js_number()),
+        ];
+        let mut sum = 0.0_f64;
+        for term in terms {
+            let Some(value) = term else {
+                return 0;
+            };
+            sum += value;
+        }
+        if !sum.is_finite()
+            || sum < 0.0
+            || sum.fract() != 0.0
+            || sum >= 18_446_744_073_709_551_616.0
+        {
+            return 0;
+        }
+        sum as u64
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PiOrchestrationUsage {
+    #[serde(default, deserialize_with = "js_numeric_field")]
+    input: JsNumericField,
+    #[serde(default, deserialize_with = "js_numeric_field")]
+    output: JsNumericField,
+    #[serde(rename = "cacheRead", default, deserialize_with = "js_numeric_field")]
+    cache_read: JsNumericField,
+}
+
+fn recorded_total_tokens<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<RecordedTotalTokens, D::Error> {
+    Ok(match Option::<Value>::deserialize(deserializer)? {
+        None => RecordedTotalTokens::Null,
+        Some(value) => value
+            .as_u64()
+            .map_or(RecordedTotalTokens::Invalid, RecordedTotalTokens::Value),
+    })
+}
+
+#[derive(Debug, Default)]
+enum PiCostField {
+    #[default]
+    Missing,
+    Null,
+    Invalid,
+    Value(f64),
+}
+
+impl PiCostField {
+    fn is_defined(&self) -> bool {
+        !matches!(self, Self::Missing)
+    }
+
+    fn is_present_non_null(&self) -> bool {
+        matches!(self, Self::Invalid | Self::Value(_))
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        match *self {
+            Self::Value(v) => Some(v),
+            Self::Missing | Self::Null | Self::Invalid => None,
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct PiCost {
-    #[serde(default, deserialize_with = "cost_total")]
-    total: Option<Option<f64>>,
-    #[serde(default, deserialize_with = "cost_number")]
-    input: Option<f64>,
-    #[serde(default, deserialize_with = "cost_number")]
-    output: Option<f64>,
-    #[serde(rename = "cacheRead", default, deserialize_with = "cost_number")]
-    cache_read: Option<f64>,
-    #[serde(rename = "cacheWrite", default, deserialize_with = "cost_number")]
-    cache_write: Option<f64>,
+    #[serde(default, deserialize_with = "cost_field")]
+    total: PiCostField,
+    #[serde(default, deserialize_with = "cost_field")]
+    input: PiCostField,
+    #[serde(default, deserialize_with = "cost_field")]
+    output: PiCostField,
+    #[serde(rename = "cacheRead", default, deserialize_with = "cost_field")]
+    cache_read: PiCostField,
+    #[serde(rename = "cacheWrite", default, deserialize_with = "cost_field")]
+    cache_write: PiCostField,
 }
 
 impl PiCost {
     fn total(&self) -> Option<f64> {
-        self.total.flatten()
+        self.total.as_f64()
+    }
+
+    fn is_complete_for_omp(&self) -> bool {
+        self.input.is_defined()
+            && self.output.is_defined()
+            && self.cache_read.is_defined()
+            && self.cache_write.is_defined()
+            && self.total.is_defined()
     }
 }
 
@@ -412,16 +605,14 @@ impl<'de> serde::de::Visitor<'de> for PiCostVisitor {
     }
 }
 
-fn cost_total<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Option<f64>>, D::Error> {
-    Option::<&RawValue>::deserialize(deserializer)?
-        .map(json_number)
-        .transpose()
-}
-
-fn cost_number<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
-    Ok(cost_total(deserializer)?.flatten())
+fn cost_field<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<PiCostField, D::Error> {
+    match Option::<&RawValue>::deserialize(deserializer)? {
+        None => Ok(PiCostField::Null),
+        Some(raw) => Ok(match json_number(raw)? {
+            Some(value) => PiCostField::Value(value),
+            None => PiCostField::Invalid,
+        }),
+    }
 }
 
 // NOTE(2026-12-14, omp 19.4.1, #2728): serde_json's default float parser reads some decimals one ULP off, such as the 0.00019500000000000002 omp writes for 0.000125 + 0.00007000000000000001, and fork matching compares that total with the sum of the parsed components bit for bit. std parses correctly rounded, as JSON.parse does; serde_json's `float_roundtrip` would too, but adds 231 KB to the binary.
@@ -433,22 +624,30 @@ fn json_number<E: serde::de::Error>(raw: &RawValue) -> Result<Option<f64>, E> {
 }
 
 // NOTE(2026-12-14, omp 19.4.1, #2728): omp `normalizeAssistantUsage` fills a missing or null cost `total` of an assistant message with the JavaScript sum `input + output + cacheRead + cacheWrite` (missing ones as 0) when it loads a session, and its forks are written from that loaded history. Only fork matching reads the filled total, so a copy still matches its original while reports keep the recorded total.
-fn omp_filled_cost_total(cost: Option<&PiCost>) -> Option<f64> {
+fn omp_filled_cost_total(cost: Option<&PiCost>, complete_for_omp: bool) -> Option<f64> {
+    if complete_for_omp {
+        return cost.and_then(PiCost::total);
+    }
     let Some(cost) = cost else {
         return Some(0.0);
     };
-    if cost.total.is_some() {
+    if cost.total.is_present_non_null() {
         return cost.total();
     }
     Some(
-        [cost.input, cost.output, cost.cache_read, cost.cache_write]
-            .into_iter()
-            .flatten()
-            .sum(),
+        [
+            cost.input.as_f64(),
+            cost.output.as_f64(),
+            cost.cache_read.as_f64(),
+            cost.cache_write.as_f64(),
+        ]
+        .into_iter()
+        .flatten()
+        .sum(),
     )
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PiSessionHeader {
     pub(crate) session_id: Option<String>,
     pub(crate) parent_session: ParentSession,
@@ -524,17 +723,27 @@ impl std::ops::Deref for PiLoadedEntry {
 pub(crate) struct PiSessionData {
     pub(crate) header: Option<PiSessionHeader>,
     usage: Vec<PiUsageRecord>,
+    usage_complete: bool,
     inherited_usage: usize,
     entry_links: PiEntryLinks,
     pub(crate) entries: Vec<PiLoadedEntry>,
 }
 
+pub(crate) struct ReplayPrefix {
+    pub(crate) reported: usize,
+    pub(crate) complete: bool,
+}
+
 impl PiSessionData {
+    pub(crate) fn has_replay_history(&self) -> bool {
+        !self.usage.is_empty()
+    }
+
     pub(crate) fn matching_replay_prefix(
         &self,
         child: &Self,
         fork_timestamp: crate::TimestampMs,
-    ) -> Option<usize> {
+    ) -> Option<ReplayPrefix> {
         let copied = match (&self.entry_links, &child.entry_links) {
             (PiEntryLinks::Invalid, _) | (_, PiEntryLinks::Invalid) => return None,
             // NOTE(2026-12-14, pi 1.8.0, #2728): pi `createBranchedSession` copies the path to any entry into a fork and keeps the copied entry IDs. Matching by ID finds those copies however the parent branched afterwards, and never takes a new child entry for an uncopied parent entry that has the same usage.
@@ -556,12 +765,15 @@ impl PiSessionData {
             &self.usage,
             fork_timestamp,
         );
-        Some(
-            child.usage[..copied]
+        Some(ReplayPrefix {
+            reported: child.usage[..copied]
                 .iter()
                 .filter(|usage| usage.reported)
                 .count(),
-        )
+            complete: child.usage_complete
+                && child.has_replay_history()
+                && copied == child.usage.len(),
+        })
     }
 }
 
@@ -605,6 +817,7 @@ pub(crate) fn read_session_header(
     Ok(PiSessionData {
         header: header.flatten(),
         usage: Vec::new(),
+        usage_complete: false,
         inherited_usage: 0,
         entry_links: PiEntryLinks::Absent,
         entries: Vec::new(),
@@ -635,6 +848,7 @@ fn read_session_file_data_with_context(
     let prefilter = LinePrefilter::any(&[br#""usage""#, br#""assistant""#]);
     let mut entries = Vec::new();
     let mut usage_records = Vec::new();
+    let mut usage_complete = true;
 
     jsonl::read_file(path, diagnostics, |line, diagnostics| {
         // NOTE(2026-12-03, #2629): omp writes a fixed-width title line before the session header, so the header is not line 0. Skip leading title lines to find it, and keep the title slot out of the entry links.
@@ -648,8 +862,11 @@ fn read_session_file_data_with_context(
                 None => leading = false,
             }
         }
-        if header.is_some()
-            && let Ok(link) = line.decode::<PiEntryLink>()
+        let link = header
+            .as_ref()
+            .and_then(|_| line.decode::<PiEntryLink>().ok());
+        let unchecked = header.is_some() && link.is_none();
+        if let Some(link) = link
             && !matches!(link.r#type.as_deref(), Some("session" | "title"))
         {
             if link.r#type.as_deref() == Some("custom")
@@ -669,11 +886,16 @@ fn read_session_file_data_with_context(
             links.push(link);
         }
         if !line.selected(Some(&prefilter)) {
+            // NOTE(2026-12-26, #2635): A partial write can end before either usage marker appears. Successful link decoding already checked the syntax of ordinary journal lines.
+            if unchecked && line.selected(None) && line.decode::<serde::de::IgnoredAny>().is_err() {
+                usage_complete = false;
+            }
             return;
         }
         let Some(mut record) =
             line.record::<PiRecord<'_>>(path, diagnostics, Some(is_pi_usage_envelope))
         else {
+            usage_complete = usage_complete && rejected_non_usage(line);
             return;
         };
         let number = line.number();
@@ -681,38 +903,27 @@ fn read_session_file_data_with_context(
         let Some(call) = pi_call_usage(&record) else {
             return;
         };
+        let mut reject_usage = |detail: &'static str| {
+            usage_complete = false;
+            diagnostics.record(Skip::record(path, number, SkipKind::InvalidData, detail));
+        };
         let carrier = call.carrier;
         let usage_value = match call.usage {
             UsageKey::Once(raw) => serde_json::from_str::<PiUsageField>(raw.get()).map(Some),
             UsageKey::Repeated => {
-                diagnostics.record(Skip::record(
-                    path,
-                    number,
-                    SkipKind::InvalidData,
-                    "pi usage appears more than once",
-                ));
+                reject_usage("pi usage appears more than once");
                 return;
             }
             UsageKey::Absent => Ok(None),
         };
         let usage_value = match usage_value {
-            Ok(Some(PiUsageField::Object(usage))) => usage,
+            Ok(Some(PiUsageField::Object(usage))) => *usage,
             Ok(Some(PiUsageField::Malformed)) => {
-                diagnostics.record(Skip::record(
-                    path,
-                    number,
-                    SkipKind::InvalidData,
-                    "pi usage is not an object",
-                ));
+                reject_usage("pi usage is not an object");
                 return;
             }
             Err(_) => {
-                diagnostics.record(Skip::record(
-                    path,
-                    number,
-                    SkipKind::InvalidData,
-                    "pi usage fields do not decode",
-                ));
+                reject_usage("pi usage fields do not decode");
                 return;
             }
             // NOTE(2026-12-14, omp 19.4.1, #2728): omp `normalizeAssistantUsage` also gives an assistant message without `usage` zero usage when it loads a session, so a fork copies it as a zero-token record. Reading the original as the same zero record keeps the copied history aligned.
@@ -720,11 +931,13 @@ fn read_session_file_data_with_context(
             Ok(None) => return,
         };
         let raw_model = call.model;
-        let input = usage_value.input;
-        let output = usage_value.output;
-        let cache_read = usage_value.cache_read;
-        let cache_create = usage_value.cache_write;
-        let total = usage_value.total_tokens;
+        let input = usage_value.input.as_u64_or_zero();
+        let output = usage_value.output.as_u64_or_zero();
+        let cache_read = usage_value.cache_read.as_u64_or_zero();
+        let cache_create = usage_value.cache_write.as_u64_or_zero();
+        let counts = usage_value.omp_token_counts();
+        let complete_for_omp = usage_value.is_complete_for_omp();
+        let total = reported_total_tokens(usage_value.total_tokens);
         let usage = TokenUsageRaw {
             input_tokens: input,
             output_tokens: output,
@@ -737,12 +950,7 @@ fn read_session_file_data_with_context(
         let Some(counted_tokens) =
             ccusage_core::checked_total_usage_tokens(usage, additional.report_remainder)
         else {
-            diagnostics.record(Skip::record(
-                path,
-                number,
-                SkipKind::InvalidData,
-                "Pi token counts exceed the u64 range",
-            ));
+            reject_usage("Pi token counts exceed the u64 range");
             return;
         };
         let parsed_timestamp = timestamp_text
@@ -753,30 +961,91 @@ fn read_session_file_data_with_context(
         let override_candidate = identity
             .as_ref()
             .and_then(|model| model.overriding_candidate(pricing.as_map()));
-        let candidates: Vec<_> = override_candidate
-            .into_iter()
-            .chain(identity.iter().flat_map(AgentModel::candidates))
-            .collect();
-        let has_override = override_candidate.is_some();
-        let price = |stored_cost| {
-            price_entry(
-                EntryPricing {
-                    granularity: UsageGranularity::Request,
-                    usage,
-                    reasoning_tokens: 0,
-                    reported_model: identity.as_ref().map(AgentModel::display),
-                    candidates: &candidates,
-                    stored_cost,
-                    timestamp: parsed_timestamp,
-                },
-                pricing,
+        let mut route_state: Option<PiRouteState> = None;
+        let has_provider_override = override_candidate.is_none()
+            && pricing
+                .as_map()
+                .filter(|map| map.has_user_overrides())
+                .is_some_and(|map| {
+                    route_state
+                        .get_or_insert_with(|| PiRouteState::resolve(call.provider, raw_model))
+                        .provider_model
+                        .as_deref()
+                        .is_some_and(|model| map.has_user_override(model))
+                });
+        let has_override = override_candidate.is_some() || has_provider_override;
+        let source_cost = source_cost_for_mode(display_cost, mode, has_override);
+        let needs_route_pricing = |recorded_cost: Option<f64>| {
+            !use_recorded_cost(
+                pi_cost_mode(mode),
+                is_valid_recorded_cost(recorded_cost),
+                has_override,
             )
         };
-        let source_cost = source_cost_for_mode(display_cost, mode, has_override);
-        let priced = price(source_cost);
-        let cost = priced.cost;
+        let mut price = |recorded_cost: Option<f64>| {
+            let valid_recorded = is_valid_recorded_cost(recorded_cost);
+            if !needs_route_pricing(recorded_cost) {
+                let priced = price_entry(
+                    EntryPricing {
+                        granularity: UsageGranularity::Request,
+                        usage,
+                        reasoning_tokens: 0,
+                        reported_model: identity.as_ref().map(AgentModel::display),
+                        candidates: &[],
+                        stored_cost: recorded_cost,
+                        timestamp: parsed_timestamp,
+                    },
+                    pricing,
+                );
+                return (priced.cost, priced.missing_pricing, priced.estimated);
+            }
+            let PiRouteState {
+                route,
+                provider_route,
+                provider_model,
+            } = route_state.get_or_insert_with(|| PiRouteState::resolve(call.provider, raw_model));
+            let decision = pricing_decision(
+                pi_cost_mode(mode),
+                valid_recorded,
+                has_override,
+                *provider_route,
+            );
+            let mut candidates = Vec::with_capacity(4);
+            if let Some(candidate) = override_candidate {
+                candidates.push(candidate);
+            }
+            if let Some(model) = identity.as_ref() {
+                let [display, raw] = model.candidates();
+                candidates.push(display);
+                if let Some(qualified) = provider_model.as_deref() {
+                    candidates.push((qualified, MatchKind::Exact));
+                }
+                candidates.push(raw);
+            }
+            let entry_pricing = EntryPricing {
+                granularity: UsageGranularity::Request,
+                usage,
+                reasoning_tokens: 0,
+                reported_model: identity.as_ref().map(AgentModel::display),
+                candidates: &candidates,
+                stored_cost: None,
+                timestamp: parsed_timestamp,
+            };
+            let priced = match (decision, *route) {
+                (
+                    PiPricingDecision::CalculateDirect
+                    | PiPricingDecision::CalculateHost
+                    | PiPricingDecision::CalculateForeign,
+                    Some(route),
+                ) => price_entry_on_route(entry_pricing, route, pricing),
+                _ => price_entry(entry_pricing, pricing),
+            };
+            (priced.cost, priced.missing_pricing, priced.estimated)
+        };
+        let (cost, missing_pricing, estimated_pricing) = price(display_cost);
         let reported = counted_tokens > 0 || cost > 0.0;
         let Some((timestamp_text, timestamp)) = timestamp_text.zip(parsed_timestamp) else {
+            usage_complete = false;
             if reported {
                 diagnostics.record(Skip::record(
                     path,
@@ -787,16 +1056,48 @@ fn read_session_file_data_with_context(
             }
             return;
         };
-        let estimated_pricing = priced.estimated;
         let extra_total_tokens = additional.report_remainder;
         if header.is_some() {
+            let (replay_total, effective_total_tokens) = if omp_fills_total(
+                usage_value.total_tokens,
+                call.omp_fills_usage,
+                complete_for_omp,
+            ) && !usage_value
+                .all_sum_components_are_exact_u64()
+            {
+                let js_total = usage_value.js_filled_total_tokens();
+                (
+                    js_total,
+                    replay_effective_total(
+                        RecordedTotalTokens::Value(js_total),
+                        counts,
+                        false,
+                        true,
+                    ),
+                )
+            } else {
+                (
+                    replay_total_tokens(
+                        usage_value.total_tokens,
+                        counts,
+                        call.omp_fills_usage,
+                        complete_for_omp,
+                    ),
+                    replay_effective_total(
+                        usage_value.total_tokens,
+                        counts,
+                        call.omp_fills_usage,
+                        complete_for_omp,
+                    ),
+                )
+            };
+            let replay_additional =
+                ccusage_core::AdditionalTokens::from_total(usage, 0, replay_total);
             let replay_cost = match call
                 .omp_fills_usage
-                .then(|| omp_filled_cost_total(usage_value.cost.as_ref()))
+                .then(|| omp_filled_cost_total(usage_value.cost.as_ref(), complete_for_omp))
             {
-                Some(filled) if filled != display_cost => {
-                    price(source_cost_for_mode(filled, mode, has_override)).cost
-                }
+                Some(filled) if filled != display_cost => price(filled).0,
                 _ => cost,
             };
             usage_records.push(PiUsageRecord {
@@ -804,11 +1105,10 @@ fn read_session_file_data_with_context(
                     timestamp,
                     model: raw_model.map(str::to_owned),
                     input_tokens: usage.input_tokens,
-                    output_tokens: additional.replay_counts(usage.output_tokens).0,
+                    output_tokens: replay_additional.replay_counts(usage.output_tokens).0,
                     cache_creation_input_tokens: usage.cache_creation_input_tokens,
                     cache_read_input_tokens: usage.cache_read_input_tokens,
-                    effective_total_tokens: crate::total_usage_tokens(usage)
-                        .saturating_add(extra_total_tokens),
+                    effective_total_tokens,
                     billed_cost_bits: replay_billed_cost_bits(mode, replay_cost),
                     carrier,
                 },
@@ -822,8 +1122,7 @@ fn read_session_file_data_with_context(
         if !reported {
             return;
         }
-        let missing_pricing_model = priced
-            .missing_pricing
+        let missing_pricing_model = missing_pricing
             .then(|| {
                 raw_model.map(|model| crate::model_aliases::resolve_model_name(model).into_owned())
             })
@@ -881,6 +1180,7 @@ fn read_session_file_data_with_context(
         header,
         entry_links: entry_links(links),
         usage: usage_records,
+        usage_complete,
         inherited_usage,
         entries,
     })
@@ -945,6 +1245,7 @@ fn usage_carrier(record_type: Option<&str>, role: Option<&str>) -> Option<UsageC
 
 struct PiCall<'a> {
     carrier: UsageCarrier,
+    provider: Option<&'a str>,
     model: Option<&'a str>,
     usage: UsageKey<'a>,
     omp_fills_usage: bool,
@@ -960,6 +1261,7 @@ fn pi_call_usage<'a>(record: &'a PiRecord<'a>) -> Option<PiCall<'a>> {
         let message = record.message.as_ref()?;
         Some(PiCall {
             carrier,
+            provider: message.provider.as_deref(),
             model: message.model.as_deref(),
             usage: message.usage,
             omp_fills_usage: carrier == UsageCarrier::Assistant,
@@ -967,10 +1269,42 @@ fn pi_call_usage<'a>(record: &'a PiRecord<'a>) -> Option<PiCall<'a>> {
     } else {
         Some(PiCall {
             carrier,
+            provider: record.provider.as_deref(),
             model: record.model.as_deref(),
             usage: record.usage,
             omp_fills_usage: false,
         })
+    }
+}
+
+#[cold]
+fn rejected_non_usage(line: jsonl::Line<'_>) -> bool {
+    #[derive(Deserialize)]
+    struct Kind {
+        #[serde(default, deserialize_with = "jsonl::non_empty_string")]
+        r#type: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct Envelope {
+        message: Role,
+    }
+
+    #[derive(Deserialize)]
+    struct Role {
+        role: String,
+    }
+
+    // NOTE(2026-12-26, #2635): The prefilter also selects custom records containing the string "assistant". Only a unique type and, for messages, a unique role can rule out usage after decoding fails.
+    let Ok(kind) = line.decode::<Kind>() else {
+        return false;
+    };
+    let kind = kind.r#type.as_deref();
+    match kind {
+        None | Some("message") => line
+            .decode::<Envelope>()
+            .is_ok_and(|row| usage_carrier(kind, Some(row.message.role.trim())).is_none()),
+        Some(_) => usage_carrier(kind, None).is_none(),
     }
 }
 
@@ -1009,15 +1343,109 @@ fn extract_project_for_store(path: &Path, store_root: &Path) -> String {
         )
 }
 
+const fn pi_cost_mode(mode: CostMode) -> PiCostMode {
+    match mode {
+        CostMode::Display => PiCostMode::Display,
+        CostMode::Auto => PiCostMode::Auto,
+        CostMode::Calculate => PiCostMode::Calculate,
+    }
+}
+
+fn is_valid_recorded_cost(cost: Option<f64>) -> bool {
+    cost.is_some_and(|cost| cost.is_finite() && cost >= 0.0)
+}
+
+struct PiRouteState {
+    route: Option<BillingRoute>,
+    provider_route: PiProviderRoute,
+    provider_model: Option<String>,
+}
+
+impl PiRouteState {
+    fn resolve(provider: Option<&str>, raw_model: Option<&str>) -> Self {
+        let route = billing_route(provider);
+        let provider_route = classify_provider_route(route);
+        let provider_model = provider_qualified_model(provider, raw_model, route, provider_route);
+        Self {
+            route,
+            provider_route,
+            provider_model,
+        }
+    }
+}
+
+const fn classify_provider_route(route: Option<BillingRoute>) -> PiProviderRoute {
+    match route {
+        None => PiProviderRoute::Unrouted,
+        Some(BillingRoute::Direct(_)) => PiProviderRoute::DirectVendor,
+        Some(BillingRoute::Host(_)) => PiProviderRoute::FollowingHost,
+        Some(BillingRoute::Foreign) => PiProviderRoute::ForeignHost,
+    }
+}
+
+fn same_provider_spelling(left: &str, right: &str) -> bool {
+    left.len() == right.len()
+        && left.bytes().zip(right.bytes()).all(|(left, right)| {
+            left.eq_ignore_ascii_case(&right)
+                || matches!((left, right), (b'-', b'_') | (b'_', b'-'))
+        })
+}
+
+fn provider_qualified_model(
+    provider: Option<&str>,
+    raw_model: Option<&str>,
+    route: Option<BillingRoute>,
+    provider_route: PiProviderRoute,
+) -> Option<String> {
+    let raw_provider = provider?.trim();
+    let prefix: Cow<'static, str> = match route? {
+        BillingRoute::Direct(vendor) => {
+            Cow::Borrowed(if raw_provider.eq_ignore_ascii_case("gemini") {
+                "gemini"
+            } else {
+                vendor
+            })
+        }
+        BillingRoute::Host(_) | BillingRoute::Foreign => host_provider(raw_provider)
+            .map(Cow::Borrowed)
+            .unwrap_or_else(|| Cow::Owned(raw_provider.to_ascii_lowercase().replace('-', "_"))),
+    };
+    let existing_suffix = raw_model.and_then(|model| {
+        let (segment, rest) = model.split_once('/')?;
+        ((same_provider_spelling(segment, prefix.as_ref())
+            || same_provider_spelling(segment, raw_provider))
+            && !rest.is_empty())
+        .then_some(rest)
+    });
+    match provider_candidate_action(
+        raw_model.is_some(),
+        provider_route,
+        existing_suffix.is_some(),
+    ) {
+        ProviderCandidateAction::None => None,
+        ProviderCandidateAction::CanonicalizeExistingPrefix => {
+            Some(format!("{prefix}/{}", existing_suffix?))
+        }
+        ProviderCandidateAction::PrependPrefix => Some(format!("{prefix}/{}", raw_model?)),
+    }
+}
+
 fn source_cost_for_mode(
     display_cost: Option<f64>,
     mode: CostMode,
     has_override: bool,
 ) -> Option<f64> {
-    match mode {
-        CostMode::Auto if has_override => None,
-        CostMode::Auto => display_cost.filter(|cost| cost.is_finite() && *cost >= 0.0),
-        CostMode::Calculate | CostMode::Display => display_cost,
+    if use_recorded_cost(
+        pi_cost_mode(mode),
+        is_valid_recorded_cost(display_cost),
+        has_override,
+    ) {
+        display_cost
+    } else {
+        match mode {
+            CostMode::Auto => None,
+            CostMode::Calculate | CostMode::Display => display_cost,
+        }
     }
 }
 

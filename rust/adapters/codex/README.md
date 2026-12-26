@@ -17,6 +17,10 @@ retained. Focused loaders print the warnings after loading; unified reports retu
 source rows. Optional missing sources and deliberately suppressed records stay quiet. Existing
 lenient field conversions are unchanged.
 
+Codex service tier detection follows a linked `config.toml` when the
+target is a regular file. Missing, unreadable or non-regular settings
+supply no default tier. On Unix, a named pipe cannot stall this lookup.
+
 ## Native statusline cache
 
 The native statusline refreshes in the background. Reuse requires the same
@@ -68,6 +72,12 @@ use Verus to check that an ordinal cannot wrap and that pairing at one
 fork depth cannot discard a request needed to explain the largest
 rollout. If the same signature exceeds `u32::MAX` occurrences in one
 file, the report fails before reusing an ordinal.
+
+For each signature, [fork depth](src/aggregate/dedupe.rs) counts the
+distinct ancestors that participated in the match. A previously paired
+copy still counts. Unrelated intermediate threads contribute no depth.
+The walk starts at the parent and stops at the first repeated thread,
+so even a malformed cycle contributes each participating thread once.
 
 Fixtures check how the parser matches response IDs, advances cumulative
 usage and assigns events to fork depths. These steps determine the

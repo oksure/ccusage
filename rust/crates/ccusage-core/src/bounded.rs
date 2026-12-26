@@ -1,35 +1,44 @@
 use std::io::{self, BufRead, Read};
 
-mod protocol;
+use ccusage_effects::{
+    Step,
+    bounded::{self, Prefix},
+};
 
 struct Body<R>(R);
 
-impl<R: Read> protocol::Source for Body<R> {
+impl<R: Read> bounded::Source for Body<R> {
     type Error = io::Error;
 
-    fn read_prefix(&mut self, cap: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
-        self.0.by_ref().take(cap).read_to_end(bytes)?;
+    fn read_prefix(step: Step<'_, Self, Prefix<'_>>) -> io::Result<()> {
+        let (body, Prefix { cap, bytes }) = step.into_parts();
+        body.0.by_ref().take(cap).read_to_end(bytes)?;
         Ok(())
     }
 }
 
 struct Line<R>(R);
 
-impl<R: BufRead> protocol::Source for Line<R> {
+impl<R: BufRead> bounded::Source for Line<R> {
     type Error = io::Error;
 
-    fn read_prefix(&mut self, cap: u64, bytes: &mut Vec<u8>) -> io::Result<()> {
-        self.0.by_ref().take(cap).read_until(b'\n', bytes)?;
+    fn read_prefix(step: Step<'_, Self, Prefix<'_>>) -> io::Result<()> {
+        let (line, Prefix { cap, bytes }) = step.into_parts();
+        line.0.by_ref().take(cap).read_until(b'\n', bytes)?;
         Ok(())
     }
 }
 
 /// Returns `None` when the body exceeds the limit or the extra probe byte cannot be reserved.
-pub fn read_bounded_string(reader: impl Read, limit: u64) -> io::Result<Option<String>> {
+pub fn read_bounded_bytes(reader: impl Read, limit: u64) -> io::Result<Option<Vec<u8>>> {
     let mut bytes = Vec::new();
-    if !protocol::read(&mut Body(reader), limit, &mut bytes)? {
+    Ok(bounded::read(&mut Body(reader), limit, &mut bytes)?.then_some(bytes))
+}
+
+pub fn read_bounded_string(reader: impl Read, limit: u64) -> io::Result<Option<String>> {
+    let Some(bytes) = read_bounded_bytes(reader, limit)? else {
         return Ok(None);
-    }
+    };
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.utf8_error()))
@@ -47,7 +56,7 @@ pub fn read_bounded_line(
     limit: u64,
     bytes: &mut Vec<u8>,
 ) -> io::Result<Frame> {
-    if !protocol::read(&mut Line(reader), limit, bytes)? {
+    if !bounded::read(&mut Line(reader), limit, bytes)? {
         Ok(Frame::TooLarge)
     } else if bytes.is_empty() {
         Ok(Frame::End)
@@ -60,7 +69,17 @@ pub fn read_bounded_line(
 mod tests {
     use std::io::{self, BufReader, Cursor, Read};
 
-    use super::{Frame, read_bounded_line, read_bounded_string};
+    use super::{Frame, read_bounded_bytes, read_bounded_line, read_bounded_string};
+
+    #[test]
+    fn binary_bodies_keep_non_utf8_bytes_and_reject_overflow() {
+        let body = [0xff, 0x00];
+        assert_eq!(
+            read_bounded_bytes(&body[..], 2).unwrap(),
+            Some(body.to_vec())
+        );
+        assert!(read_bounded_bytes(&body[..], 1).unwrap().is_none());
+    }
 
     #[test]
     fn exact_limits_empty_bodies_and_invalid_utf8_are_distinct() {

@@ -13,7 +13,11 @@ use crate::{
 };
 
 mod delivery;
-use delivery::{Destination, Pipe};
+use ccusage_effects::{
+    Effect, Handler, Step,
+    pipe::{self, Close, Pipe, Wait},
+};
+use delivery::Destination;
 
 /// Keeps the requested filter and cost visibility together until emission.
 pub struct JsonOutput<'a> {
@@ -89,33 +93,49 @@ pub fn attach_unpriced_models(totals: &mut Value, models: Vec<String>) {
 }
 
 /// A single JSON value or sections in the order requested by the user.
-pub enum ReportJson {
+/// Callers can supply values but cannot recover them through this type.
+/// Serialization requires a report prepared with the output's cost policy.
+///
+/// ```compile_fail,E0277
+/// use ccusage_core::output::ReportJson;
+/// fn bypass(report: &ReportJson) { let _ = serde_json::to_string(report); }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use ccusage_core::output::ReportJson;
+/// fn unpack(report: ReportJson) { let _ = report.0; }
+/// ```
+pub struct ReportJson(Contents);
+
+enum Contents {
     Single(Value),
     Sections(Vec<(&'static str, Value)>),
 }
 
+impl ReportJson {
+    pub fn sections(fields: Vec<(&'static str, Value)>) -> Self {
+        Self(Contents::Sections(fields))
+    }
+}
+
 impl From<Value> for ReportJson {
     fn from(value: Value) -> Self {
-        Self::Single(value)
+        Self(Contents::Single(value))
     }
 }
 
-impl ReportJson {
-    pub(super) fn strip_costs(&mut self) {
-        match self {
-            Self::Single(value) => strip_cost_json(value),
-            Self::Sections(fields) => {
-                fields.retain_mut(|(key, value)| keep_report_field(key, value))
-            }
-        }
-    }
+/// A report with its cost policy applied and its destination fixed.
+pub type PreparedJson<'a> = delivery::Prepared<'a, ReportJson>;
+
+impl Effect for PreparedJson<'_> {
+    type Output = Result<()>;
 }
 
-impl Serialize for ReportJson {
+impl Serialize for PreparedJson<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        match self {
-            Self::Single(value) => value.serialize(serializer),
-            Self::Sections(fields) => {
+        match &self.report().0 {
+            Contents::Single(value) => value.serialize(serializer),
+            Contents::Sections(fields) => {
                 let mut map = serializer.serialize_map(Some(fields.len()))?;
                 for (key, value) in fields {
                     map.serialize_entry(key, value)?;
@@ -126,9 +146,22 @@ impl Serialize for ReportJson {
     }
 }
 
-impl JsonOutput<'_> {
+impl<'a> JsonOutput<'a> {
+    pub fn prepare(self, report: impl Into<ReportJson>) -> PreparedJson<'a> {
+        delivery::prepare(report.into(), self.no_cost, self.destination)
+    }
+
     pub fn print(self, report: impl Into<ReportJson>) -> Result<()> {
-        delivery::emit(&mut report.into(), self.no_cost, self.destination)
+        let _span = crate::profiler::span("output.json");
+        Terminal.handle(self.prepare(report))
+    }
+}
+
+struct Terminal;
+
+impl Handler<PreparedJson<'_>> for Terminal {
+    fn handle(&self, mut request: PreparedJson<'_>) -> Result<()> {
+        delivery::emit(&mut request)
     }
 }
 
@@ -136,51 +169,61 @@ impl delivery::Report for ReportJson {
     type Error = crate::CliError;
 
     fn redact(&mut self) {
-        self.strip_costs();
+        match &mut self.0 {
+            Contents::Single(value) => strip_cost_json(value),
+            Contents::Sections(fields) => {
+                fields.retain_mut(|(key, value)| keep_report_field(key, value))
+            }
+        }
     }
 
-    fn stdout(&mut self) -> Result<()> {
+    fn stdout(request: &mut PreparedJson<'_>) -> Result<()> {
         let mut stdout = BufWriter::new(ccusage_terminal::stdout());
-        serde_json::to_writer_pretty(&mut stdout, self)?;
+        serde_json::to_writer_pretty(&mut stdout, request)?;
         stdout.write_all(b"\n")?;
         stdout.flush()?;
         Ok(())
     }
 
-    fn jq(&mut self, filter: &str) -> Result<()> {
+    fn jq(request: &mut PreparedJson<'_>, filter: &str) -> Result<()> {
         let child = std::process::Command::new("jq")
             .arg(filter)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::inherit())
             .spawn()
             .map_err(|error| cli_error(format!("failed to run jq: {error}")))?;
-        delivery::deliver(&mut Jq { child, value: self })
+        pipe::deliver(Jq {
+            child,
+            value: request,
+        })
     }
 }
 
-struct Jq<'a> {
+struct Jq<'a, 'filter> {
     child: std::process::Child,
-    value: &'a ReportJson,
+    value: &'a PreparedJson<'filter>,
 }
 
-impl Pipe for Jq<'_> {
+impl Pipe for Jq<'_, '_> {
     type Error = crate::CliError;
 
-    fn write_and_close(&mut self) -> Result<()> {
-        let stdin = self
+    fn write_and_close(step: Step<'_, Self, Close>) -> Result<()> {
+        let (jq, Close) = step.into_parts();
+        let stdin = jq
             .child
             .stdin
             .take()
             .ok_or_else(|| cli_error("jq stdin is unavailable"))?;
         let mut stdin = BufWriter::new(stdin);
-        serde_json::to_writer(&mut stdin, self.value)?;
+        serde_json::to_writer(&mut stdin, jq.value)?;
         stdin.write_all(b"\n")?;
         stdin.flush()?;
         Ok(())
     }
 
-    fn wait(&mut self) -> Result<()> {
-        let status = self.child.wait()?;
+    fn wait(step: Step<'_, Self, Wait>) -> Result<()> {
+        let (jq, Wait) = step.into_parts();
+        let status = jq.child.wait()?;
         if !status.success() {
             return Err(cli_error("jq failed"));
         }
