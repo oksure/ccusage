@@ -95,7 +95,7 @@ impl std::ops::Deref for ClaudeEntry {
     }
 }
 
-impl DedupedEntries {
+impl<E: dedupe::DedupEntry> DedupedEntries<E> {
     pub(super) fn main_thread_sessions(&self) -> MainThreadSessions {
         main_thread_sessions(&self.entries, &self.copies)
     }
@@ -128,9 +128,10 @@ pub(crate) fn load_daily_summaries(
     group_by_project: bool,
 ) -> Result<Vec<UsageSummary>> {
     let diagnostics = Diagnostics::new("claude");
+    let mut files = daily::DailyFiles::default();
     let daily =
         progress::track_usage_load(progress::UsageLoadAgent("Claude"), shared.json, || {
-            daily::load_daily_entries(shared, project_filter, &diagnostics)
+            daily::load_daily_entries(&mut files, shared, project_filter, &diagnostics)
         })?;
     diagnostics.emit(shared.debug);
     Ok(daily.summaries(group_by_project, None))
@@ -144,21 +145,16 @@ pub(super) fn main_thread_sessions(
 ) -> MainThreadSessions {
     entries
         .iter()
-        .map(|entry| (entry.session_id(), entry.is_sidechain()))
-        .chain(
-            copies
-                .iter()
-                .map(|(index, session)| (session.as_ref(), entries[*index].is_sidechain())),
-        )
-        .filter(|(_, is_sidechain)| !is_sidechain)
-        .map(|(session_id, _)| session_id)
+        .filter(|entry| !entry.is_sidechain())
+        .map(|entry| entry.session_id())
+        .chain(copies.iter().map(|(_, session)| session.as_ref()))
         .collect::<HashSet<_>>()
         .into_iter()
         .map(Arc::from)
         .collect()
 }
 
-pub(crate) struct DailySummaries {
+pub(crate) struct ReportSummaries {
     pub(super) summaries: Vec<UsageSummary>,
     pub(super) detected: bool,
     pub(super) sessions: MainThreadSessions,
@@ -171,10 +167,12 @@ pub(crate) fn load_daily_summaries_with_detection_progress(
     owner: ProgressOwner,
     diagnostics: &Diagnostics,
     requested: impl FnOnce() -> bool,
-) -> Result<DailySummaries> {
-    let load = || daily::load_daily_entries(shared, project_filter, diagnostics);
-    let daily = owner.run(progress::UsageLoadAgent("Claude"), shared.json, load)?;
-    Ok(DailySummaries {
+) -> Result<ReportSummaries> {
+    let mut files = daily::DailyFiles::default();
+    let daily = owner.run(progress::UsageLoadAgent("Claude"), shared.json, || {
+        daily::load_daily_entries(&mut files, shared, project_filter, diagnostics)
+    })?;
+    Ok(ReportSummaries {
         summaries: daily.summaries(false, report_window),
         detected: daily.detected,
         sessions: if requested() {
@@ -198,6 +196,7 @@ pub(super) fn load_windowed_entries(
         diagnostics,
         mode,
         read_usage_file_with_diagnostics,
+        dedupe::dedupe_files,
     )?;
     retain_copied_entries(
         &mut loaded.entries,
@@ -254,6 +253,7 @@ fn load_entries_inner(
         diagnostics,
         shared.mode,
         read_usage_file_with_diagnostics,
+        dedupe::dedupe_files,
     )
 }
 
@@ -289,13 +289,16 @@ pub(crate) fn read_block_entries(
                 |path, root, tz, pricing, diagnostics| {
                     daily::read_block_file(path, root, tz, pricing, diagnostics, view).0
                 },
+                dedupe::dedupe_files,
             )
         })?
         .entries;
     Ok(entries)
 }
 
-pub(super) fn load_entries_with_mode<E: dedupe::DedupEntry + Send>(
+pub(super) type ResolvedRows<T> = (Vec<T>, Vec<(usize, Arc<str>)>);
+
+pub(super) fn load_entries_with_mode<E: dedupe::DedupEntry + Send, T>(
     shared: &SharedArgs,
     project_filter: Option<&str>,
     skip_files_before_since: bool,
@@ -309,7 +312,8 @@ pub(super) fn load_entries_with_mode<E: dedupe::DedupEntry + Send>(
         &Diagnostics,
     ) -> Vec<E>
     + Sync,
-) -> Result<DedupedEntries<E>> {
+    resolve: impl FnOnce(Vec<(PathBuf, Vec<E>)>) -> ResolvedRows<T>,
+) -> Result<DedupedEntries<T>> {
     let paths = claude_paths()?;
     debug_log(
         shared,
@@ -379,18 +383,21 @@ pub(super) fn load_entries_with_mode<E: dedupe::DedupEntry + Send>(
             ..DedupedEntries::default()
         });
     }
-    let loaded_entry_count = loaded_files
-        .iter()
-        .map(|(_, entries)| entries.len())
-        .sum::<usize>();
-    debug_log(
-        shared,
-        format!(
-            "Loaded {loaded_entry_count} usage entries from {} JSONL files",
-            loaded_files.len()
-        ),
-    );
-    let (entries, copies) = dedupe::dedupe_files(loaded_files);
+    if shared.debug {
+        let loaded_entry_count = loaded_files
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .map(dedupe::DedupEntry::occurrences)
+            .sum::<usize>();
+        debug_log(
+            shared,
+            format!(
+                "Loaded {loaded_entry_count} usage entries from {} JSONL files",
+                loaded_files.len()
+            ),
+        );
+    }
+    let (entries, copies) = resolve(loaded_files);
     debug_log(
         shared,
         format!("Kept {} usage entries after deduplication", entries.len()),
@@ -444,6 +451,10 @@ impl dedupe::DedupEntry for ClaudeEntry {
 
     fn usage(&self) -> &TokenUsageRaw {
         &self.usage
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.entry.model.as_deref()
     }
 
     fn records_cost(&self) -> bool {

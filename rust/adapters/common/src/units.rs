@@ -7,8 +7,9 @@ use std::{
 
 use ccusage_core::{CliError, Diagnostics, Skip, SkipKind};
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
-use crate::{Split, map_parallel};
+use crate::{ReadWorkers, Split, parallel::map_parallel_with};
 
 const SQLITE_ERROR: isize = 1;
 const SQLITE_CORRUPT: isize = 11;
@@ -167,36 +168,93 @@ impl From<io::Error> for UnitError {
 const UNWRITTEN: &str = "empty, read as not yet written";
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, UnitError> {
-    let (content, opened) = read_document(path)?;
-    decode_document(path, &content, opened)
+    DocumentReader::default().read_json(path)
+}
+
+pub enum ArrayRoot {
+    Required,
+    OtherValuesAreEmpty,
+}
+
+// NOTE(2026-12-27): Each reader can encounter a large file first. Cap reuse so those allocations do not all stay live for the entire scan.
+const RETAINED_INPUT_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Default)]
+pub struct DocumentReader {
+    content: Vec<u8>,
+}
+
+impl DocumentReader {
+    pub fn read_json<T: DeserializeOwned>(&mut self, path: &Path) -> Result<T, UnitError> {
+        self.decode(path, |content, opened| {
+            decode_document(path, content, opened)
+        })
+    }
+
+    pub fn read_filtered_json<T: DeserializeOwned>(
+        &mut self,
+        path: &Path,
+        accept: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<Option<T>, UnitError> {
+        self.decode(path, |content, opened| {
+            accept(content)
+                .then(|| decode_document(path, content, opened))
+                .transpose()
+        })
+    }
+
+    pub fn read_selected_array(
+        &mut self,
+        path: &Path,
+        root: ArrayRoot,
+        keep: fn(&Value) -> bool,
+    ) -> Result<Vec<(usize, Value)>, UnitError> {
+        self.decode(path, |content, opened| {
+            if matches!(root, ArrayRoot::OtherValuesAreEmpty)
+                && !content.trim_ascii_start().starts_with(b"[")
+            {
+                return decode_document::<Value>(path, content, opened).map(|_| Vec::new());
+            }
+            let result = crate::json::JsonText::new(content)
+                .parse_with(|text| ccusage_json_array::select(text, keep));
+            document_result(path, content, opened, result)
+        })
+    }
+
+    fn decode<T>(
+        &mut self,
+        path: &Path,
+        decode: impl FnOnce(&[u8], FileStamp) -> Result<T, UnitError>,
+    ) -> Result<T, UnitError> {
+        let mut content = std::mem::take(&mut self.content);
+        let result = read_document(path, &mut content)
+            .map_err(UnitError::from)
+            .and_then(|opened| decode(&content, opened));
+        if content.capacity() <= RETAINED_INPUT_BYTES {
+            content.clear();
+            self.content = content;
+        }
+        result
+    }
 }
 
 pub fn read_utf8_json<T: DeserializeOwned>(path: &Path) -> Result<T, UnitError> {
-    let (content, opened) = read_document(path)?;
-    std::str::from_utf8(&content)
-        .map_err(|_| UnitError::new(SkipKind::InvalidData, "JSON document is not UTF-8"))?;
-    decode_document(path, &content, opened)
+    DocumentReader::default().decode(path, |content, opened| {
+        std::str::from_utf8(content)
+            .map_err(|_| UnitError::new(SkipKind::InvalidData, "JSON document is not UTF-8"))?;
+        decode_document(path, content, opened)
+    })
 }
 
-pub fn read_filtered_json<T: DeserializeOwned>(
-    path: &Path,
-    accept: impl FnOnce(&[u8]) -> bool,
-) -> Result<Option<T>, UnitError> {
-    let (content, opened) = read_document(path)?;
-    accept(&content)
-        .then(|| decode_document(path, &content, opened))
-        .transpose()
-}
-
-fn read_document(path: &Path) -> io::Result<(Vec<u8>, FileStamp)> {
+fn read_document(path: &Path, content: &mut Vec<u8>) -> io::Result<FileStamp> {
     let (mut file, metadata) = ccusage_core::state_file::LogFile::open(path)?.inspect()?;
     let opened = FileStamp::of(&metadata);
-    let mut content = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+    content.reserve_exact(usize::try_from(metadata.len()).unwrap_or(0));
     // NOTE(2026-12-04, #2643): `read_to_end` leaves the bytes it read before an error in `content`. Counting before the error propagates keeps those bytes in the profile.
-    let read = file.read_to_end(&mut content);
+    let read = file.read_to_end(content);
     ccusage_core::profiler::count("io.read.plain_bytes", content.len() as u64);
     read?;
-    Ok((content, opened))
+    Ok(opened)
 }
 
 fn decode_document<T: DeserializeOwned>(
@@ -204,7 +262,17 @@ fn decode_document<T: DeserializeOwned>(
     content: &[u8],
     opened: FileStamp,
 ) -> Result<T, UnitError> {
-    decode_json(content).map_err(|mut error| {
+    document_result(path, content, opened, crate::json::parse(content))
+}
+
+fn document_result<T>(
+    path: &Path,
+    content: &[u8],
+    opened: FileStamp,
+    result: serde_json::Result<T>,
+) -> Result<T, UnitError> {
+    result.map_err(|error| {
+        let mut error = json_error(content, error);
         if let Fault::Incomplete(completion) = &mut error.fault {
             *completion = opened.completion(path);
         }
@@ -214,36 +282,36 @@ fn decode_document<T: DeserializeOwned>(
 
 // NOTE(2026-11-16): Whole-document sources such as Cline can rewrite a JSON file in place. A read can therefore see an empty or truncated document while the writer is active.
 pub fn decode_json<T: DeserializeOwned>(content: &[u8]) -> Result<T, UnitError> {
+    crate::json::parse(content).map_err(|error| json_error(content, error))
+}
+
+fn json_error(content: &[u8], error: serde_json::Error) -> UnitError {
     use serde_json::error::Category;
 
-    crate::json::parse(content).map_err(|error| {
-        let (fault, category) = match error.classify() {
-            Category::Eof if content.iter().all(u8::is_ascii_whitespace) => {
-                (Fault::Unwritten, "EOF")
-            }
-            Category::Eof => {
-                return UnitError::incomplete(
-                    Completion::Unknown,
-                    format!(
-                        "JSON document is truncated at line {}, column {}",
-                        error.line(),
-                        error.column()
-                    ),
-                );
-            }
-            Category::Io => (Fault::Skip(SkipKind::Unreadable), "I/O"),
-            Category::Syntax => (Fault::Skip(SkipKind::InvalidData), "syntax"),
-            Category::Data => (Fault::Skip(SkipKind::InvalidData), "data"),
-        };
-        UnitError {
-            fault,
-            detail: format!(
-                "JSON {category} error at line {}, column {}",
-                error.line(),
-                error.column()
-            ),
+    let (fault, category) = match error.classify() {
+        Category::Eof if content.iter().all(u8::is_ascii_whitespace) => (Fault::Unwritten, "EOF"),
+        Category::Eof => {
+            return UnitError::incomplete(
+                Completion::Unknown,
+                format!(
+                    "JSON document is truncated at line {}, column {}",
+                    error.line(),
+                    error.column()
+                ),
+            );
         }
-    })
+        Category::Io => (Fault::Skip(SkipKind::Unreadable), "I/O"),
+        Category::Syntax => (Fault::Skip(SkipKind::InvalidData), "syntax"),
+        Category::Data => (Fault::Skip(SkipKind::InvalidData), "data"),
+    };
+    UnitError {
+        fault,
+        detail: format!(
+            "JSON {category} error at line {}, column {}",
+            error.line(),
+            error.column()
+        ),
+    }
 }
 
 /// Returns one slot per input, in input order. A failed unit records a diagnostic and leaves an empty slot.
@@ -275,11 +343,45 @@ where
     E: Into<UnitError>,
     F: Fn(&U) -> Result<T, E> + Sync,
 {
-    map_parallel(
+    read_batch(units, single_thread, diagnostics, |_: &mut (), unit| {
+        read(unit)
+    })
+}
+
+pub fn read_documents<U, T, I>(
+    units: &[U],
+    single_thread: bool,
+    diagnostics: &Diagnostics,
+    read: impl Fn(&mut DocumentReader, &U) -> Result<I, UnitError> + Sync,
+) -> Vec<T>
+where
+    U: AsRef<Path> + Sync,
+    I: IntoIterator<Item = T> + Send,
+{
+    read_batch(units, single_thread, diagnostics, read)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
+}
+
+fn read_batch<U, T, S, E>(
+    units: &[U],
+    single_thread: bool,
+    diagnostics: &Diagnostics,
+    read: impl Fn(&mut S, &U) -> Result<T, E> + Sync,
+) -> Vec<Option<T>>
+where
+    U: AsRef<Path> + Sync,
+    T: Send,
+    S: Default,
+    E: Into<UnitError>,
+{
+    map_parallel_with(
         units,
-        single_thread,
+        ReadWorkers::for_items(single_thread, || units.len()),
         Split::BySize(U::as_ref),
-        |unit| match read(unit) {
+        |state, unit| match read(state, unit) {
             Ok(value) => Some(value),
             Err(error) => {
                 error.into().record(unit.as_ref(), diagnostics);
@@ -334,6 +436,166 @@ pub(crate) mod tests {
     use ccusage_test_support::{Fixture, instant, set_modified};
 
     use super::{Fault, SqliteStage, UnitError, decode_json, read_units, read_units_flat};
+
+    #[test]
+    fn document_buffers_reuse_storage_without_reusing_bytes_or_failures() {
+        use super::{ArrayRoot, DocumentReader};
+        let fixture = Fixture::new();
+        let long = fixture.write_file("long.json", format!("[1,2]{}", " ".repeat(32768)));
+        let short = fixture.write_file("short.json", "[3]");
+        let broken = fixture.write_file("broken.json", "[4,");
+        let empty = fixture.write_file("empty.json", "");
+        let missing = fixture.path("missing.json");
+        let mut reader = DocumentReader::default();
+        assert_eq!(reader.read_json::<Vec<u32>>(&long).unwrap(), [1, 2]);
+        let capacity = reader.content.capacity();
+        assert!(capacity >= 32773);
+        assert!(reader.content.is_empty());
+        for (path, fault) in [
+            (broken, Fault::Incomplete(super::Completion::Unknown)),
+            (missing, Fault::Skip(SkipKind::Unreadable)),
+            (empty, Fault::Unwritten),
+        ] {
+            let error = reader
+                .read_selected_array(&path, ArrayRoot::Required, |_| true)
+                .unwrap_err();
+            assert_eq!(error.fault, fault);
+            assert!(reader.content.is_empty());
+            let rows = reader
+                .read_selected_array(&short, ArrayRoot::Required, |_| true)
+                .unwrap();
+            assert_eq!(rows, [(0, serde_json::json!(3))]);
+            assert_eq!(reader.content.capacity(), capacity);
+        }
+    }
+
+    #[test]
+    fn filtered_documents_share_storage_across_skips_and_errors() {
+        let fixture = Fixture::new();
+        let invalid = fixture.write_file("old.json", "!".repeat(32768));
+        let current = fixture.write_file("current.json", "42");
+        let mut reader = super::DocumentReader::default();
+
+        let skipped = reader
+            .read_filtered_json::<u32>(&invalid, |_| false)
+            .unwrap();
+        assert_eq!(skipped, None);
+        let capacity = reader.content.capacity();
+        assert!(capacity >= 32768);
+        assert!(reader.content.is_empty());
+
+        let error = reader
+            .read_filtered_json::<u32>(&invalid, |_| true)
+            .unwrap_err();
+        assert_eq!(error.fault, Fault::Skip(SkipKind::InvalidData));
+        assert!(reader.content.is_empty());
+
+        let value = reader
+            .read_filtered_json::<u32>(&current, |bytes| bytes == b"42")
+            .unwrap();
+        assert_eq!(value, Some(42));
+        assert_eq!(reader.content.capacity(), capacity);
+        assert!(reader.content.is_empty());
+    }
+
+    #[test]
+    fn large_buffers_are_released_on_success_and_error() {
+        let fixture = Fixture::new();
+        let mut reader = super::DocumentReader::default();
+        for (i, token) in ["5", "["].into_iter().enumerate() {
+            let input = format!("{token}{}", " ".repeat(super::RETAINED_INPUT_BYTES));
+            let path = fixture.write_file(format!("large-{i}.json"), input);
+            assert_eq!(reader.read_json::<u32>(&path).ok(), (i == 0).then_some(5));
+            assert_eq!(reader.content.capacity(), 0);
+        }
+    }
+
+    #[test]
+    fn document_storage_lives_for_one_scan() {
+        let fixture = Fixture::new();
+        let files = [
+            fixture.write_file("first.json", "1"),
+            fixture.write_file("second.json", "2"),
+        ];
+        let diagnostics = Diagnostics::new("test");
+        for _ in 0..2 {
+            let rows = super::read_documents(&files, true, &diagnostics, |reader, path| {
+                let reused = reader.content.capacity() > 0;
+                let value = reader.read_json::<u32>(path)?;
+                Ok([(value, reused)])
+            });
+            assert_eq!(rows, [(1, false), (2, true)]);
+        }
+    }
+
+    #[test]
+    fn document_batches_preserve_file_order_and_isolate_failures() {
+        let fixture = Fixture::new();
+        let files = (0..80_u32)
+            .map(|i| {
+                let text = if i % 7 == 0 {
+                    "[1,".to_owned()
+                } else {
+                    format!("[{i}]{}", " ".repeat((i % 11) as usize))
+                };
+                fixture.write_file(format!("{i}.json"), text)
+            })
+            .collect::<Vec<_>>();
+        let expected = (0..80).filter(|i| i % 7 != 0).collect::<Vec<_>>();
+        for serial in [true, false] {
+            let diagnostics = Diagnostics::new("test");
+            let actual = super::read_documents(&files, serial, &diagnostics, |reader, file| {
+                reader.read_json::<Vec<u32>>(file)
+            });
+            assert_eq!(actual, expected);
+            assert_eq!(diagnostics.skipped(SkipKind::InvalidData), 12);
+        }
+    }
+
+    #[test]
+    fn selection_keeps_the_document_error_even_when_all_rows_are_discarded() {
+        use super::{ArrayRoot, DocumentReader, read_json};
+        let mut reader = DocumentReader::default();
+        let fixture = Fixture::new();
+        for (i, doc) in [
+            b"".as_slice(),
+            br#"[{"role":"assistant"}, {"text":"\uDC00"}]"#,
+            b"[1,{\"text\":\"\xff\"}]",
+            b"[\xff]",
+            b"[1] \xff",
+            b"\xff[]",
+            b"[{\"a\":\"\xff\",\"a\":0}]",
+            b"[{\"\xff\":\"text\"}]",
+            b"{\"x\":\"\xff\"}",
+            b"[1,\n2",
+            b"[1] false",
+            b"{\"key\":true}",
+            br#""not an array""#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = fixture.path(format!("{i}.json"));
+            std::fs::write(&path, doc).unwrap();
+            let expected = read_json::<Vec<serde_json::Value>>(&path).unwrap_err();
+            let actual = reader
+                .read_selected_array(&path, ArrayRoot::Required, |_| false)
+                .unwrap_err();
+            assert_eq!(
+                (actual.kind(), actual.detail),
+                (expected.kind(), expected.detail)
+            );
+            let optional =
+                reader.read_selected_array(&path, ArrayRoot::OtherValuesAreEmpty, |_| false);
+            match read_json::<serde_json::Value>(&path) {
+                Ok(_) => assert!(optional.unwrap().is_empty()),
+                Err(error) => {
+                    let actual = optional.unwrap_err();
+                    assert_eq!((actual.kind(), actual.detail), (error.kind(), error.detail));
+                }
+            }
+        }
+    }
 
     #[test]
     fn typed_units_keep_metadata_order_and_failed_slots() {
@@ -541,11 +803,14 @@ pub(crate) mod tests {
             let diagnostics = Diagnostics::new("test");
 
             let loaded = read_units(std::slice::from_ref(&cut), true, &diagnostics, |path| {
-                super::read_filtered_json::<serde_json::Value>(path, |_| {
-                    fs::write(path, r#"{"usage":{"input":1}}"#).unwrap();
-                    set_modified(path, instant(modified));
-                    true
-                })
+                super::DocumentReader::default().read_filtered_json::<serde_json::Value>(
+                    path,
+                    |_| {
+                        fs::write(path, r#"{"usage":{"input":1}}"#).unwrap();
+                        set_modified(path, instant(modified));
+                        true
+                    },
+                )
             });
 
             assert_eq!(loaded, [None], "{modified}");

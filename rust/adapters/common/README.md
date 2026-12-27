@@ -13,12 +13,34 @@ scans. Serial reads skip the sizing callback. Streaming discovery starts
 readers as files arrive, up to the planned worker count. Even one reader
 can overlap discovery. A fixed batch needs at least two workers.
 
+For plain `.json` and `.jsonl` files, take the larger of one reader per
+16 files and one per 512 KiB, rounding up within the available slots.
+A small batch runs on the calling thread. If any length is unknown, or
+the batch includes other formats such as compressed logs or databases
+with a write-ahead log, keep the full reader budget. Use `Split::ByCount`
+for indirect reads such as Droid settings that lead to larger sidecars.
+
+When a batch contains only `.json` documents with known sizes, the
+reader plan also divides 32 MiB by the mean file size and rounds up.
+This can reduce the number of readers to eight. Smaller plans keep
+their original width. This is a scheduling estimate. Uneven file
+sizes, decoded values and concurrent sources can increase peak memory.
+A batch that also contains line-oriented logs keeps the file budget
+above.
+
+Amp, Cline, Codebuff, Gemini and legacy OpenCode message files reuse
+JSON input storage within a single chunk or serial scan. Each reader
+clears its buffer after each document, including skipped documents and
+failed reads, and releases allocations over 4 MiB.
+The buffer belongs to the scan and expires with it. Gemini JSONL
+files still use the line reader.
+
 Each thread started through a plan consumes a separate `ReadSlot`.
 Neither the plan nor its slots can be copied. Verus checks the initial
-worker count, the cap for grouped files and that issuing a slot consumes
-exactly one available worker. Tests check which thread runs callbacks. The policy
-applies within a source. Independent sources and the native statusline
-have their own scheduling.
+worker count, the file and document budgets, the cap for grouped files
+and that issuing a slot consumes exactly one available worker. Tests check
+which thread runs callbacks. The policy applies within a source.
+Independent sources and the native statusline have their own scheduling.
 
 ## Opening log files
 

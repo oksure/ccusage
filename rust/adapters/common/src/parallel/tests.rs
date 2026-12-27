@@ -19,12 +19,162 @@ fn excess_chunks_run_inline_without_losing_work() {
 }
 
 #[test]
+fn map_state_belongs_to_one_chunk_or_serial_scan() {
+    let fixture = Fixture::new();
+    let caller = std::thread::current().id();
+    let file = fixture.write_file("small.json", "1");
+    for count in [0, 1, 16, 80] {
+        let files = vec![file.clone(); count];
+        for (serial, available) in [(true, 4), (false, 1), (false, 2), (false, 8)] {
+            let rows = super::map_parallel_with(
+                &files,
+                super::plan_reads(serial, available, Some(count)),
+                Split::BySize(PathBuf::as_path),
+                |seen: &mut usize, _| {
+                    *seen += 1;
+                    (std::thread::current().id(), *seen)
+                },
+            );
+            let mut counts = std::collections::HashMap::new();
+            for (id, seen) in rows {
+                let next = counts.entry(id).or_insert(0);
+                *next += 1;
+                assert_eq!(seen, *next);
+            }
+            if count == 80 && !serial && available > 1 {
+                assert_eq!(counts.len(), available.min(5));
+                assert!(!counts.contains_key(&caller));
+            } else if count > 0 {
+                assert_eq!(counts.get(&caller), Some(&count));
+            }
+            assert_eq!(counts.values().sum::<usize>(), count);
+        }
+    }
+}
+
+#[test]
+fn small_file_batches_run_on_the_caller() {
+    let fixture = Fixture::new();
+    let files = (0..16)
+        .map(|id| fixture.write_file(format!("{id}.json"), "{}"))
+        .collect::<Vec<_>>();
+    let caller = std::thread::current().id();
+    let ids = map_parallel(&files, false, Split::BySize(PathBuf::as_path), |_| {
+        std::thread::current().id()
+    });
+    assert_eq!(ids, [caller; 16]);
+    assert_eq!(chunk_indexes_by_size(&files, PathBuf::as_path, 16).len(), 1);
+}
+
+#[test]
+fn size_limits_only_apply_when_all_the_input_bytes_are_known() {
+    let fixture = Fixture::new();
+    let plain = fixture.write_file("log.jsonl", "{}");
+    for name in [
+        "log.jsonl.zst",
+        "log.jsonl.zstd",
+        "state.db",
+        "db.sqlite",
+        "opaque",
+    ] {
+        let paths = [plain.clone(), fixture.write_file(name, "data")];
+        let chunks = chunk_indexes_by_size(&paths, PathBuf::as_path, 2);
+        assert_eq!(chunks.len(), 2, "{name}");
+    }
+    let renamed = [plain, fixture.path("migrating.jsonl")];
+    assert_eq!(
+        chunk_indexes_by_size(&renamed, PathBuf::as_path, 2).len(),
+        2
+    );
+}
+
+#[test]
+fn only_whole_documents_share_the_resident_input_budget() {
+    let fixture = Fixture::new();
+    let large = fixture.write_file("messages.json", "x".repeat(2 * 1024 * 1024));
+    let mut files = vec![large; 32];
+    let width =
+        |paths: &[PathBuf], limit| chunk_indexes_by_size(paths, PathBuf::as_path, limit).len();
+
+    assert_eq!(width(&files, 32), 16);
+    assert_eq!(width(&files, 8), 8);
+    files[31] = fixture.write_file("small.json", "x");
+    assert_eq!(width(&files, 32), 17);
+    for other in [
+        fixture.write_file("events.jsonl", "{}"),
+        fixture.path("missing.json"),
+        fixture.write_file("archive.jsonl.zst", "x"),
+    ] {
+        files[31] = other;
+        assert_eq!(width(&files, 32), 32);
+        files.swap(0, 31);
+        assert_eq!(width(&files, 32), 32);
+        files.swap(0, 31);
+    }
+    let mut uneven = vec![fixture.write_file("base.json", "x".repeat(1_973_790)); 32];
+    uneven[31] = fixture.write_file("tail.json", "x".repeat(1_973_794));
+    assert_eq!(width(&uneven, 18), 17);
+
+    let dense = fixture.write_file("short.json", "x".repeat(512 * 1024 + 1));
+    assert_eq!(width(&vec![dense; 32], 32), 32);
+
+    let mut mixed = vec![fixture.write_file("tiny.json", "{}"); 32];
+    mixed[31] = fixture.write_file("tiny.jsonl", "{}\n");
+    assert_eq!(width(&mixed, 32), 2);
+    mixed.swap(0, 31);
+    assert_eq!(width(&mixed, 32), 2);
+}
+
+#[test]
+fn document_workers_keep_a_floor_without_exceeding_the_file_plan() {
+    use super::readers::document_workers;
+    const MIB: u64 = 1024 * 1024;
+    for limit in [0, 1, 4, 8, 12, 16, 32, usize::MAX] {
+        for files in [0, 1, 17, 32, usize::MAX] {
+            for total in [
+                0,
+                1,
+                MIB / 2,
+                MIB,
+                32 * MIB,
+                63_161_283,
+                63_161_284,
+                u64::MAX,
+            ] {
+                let workers = document_workers(limit, files, total);
+                if total == 0 || files == 0 {
+                    assert_eq!(workers, limit);
+                    continue;
+                }
+                let budget = 32 * u128::from(MIB) * files as u128;
+                let target = budget.div_ceil(u128::from(total));
+                assert_eq!(workers as u128, target.max(8).min(limit as u128));
+            }
+        }
+    }
+}
+
+#[test]
+fn file_batches_respect_the_volume_and_the_reader_limit() {
+    use super::readers::file_workers;
+    const BATCH: u64 = 512 * 1024;
+    assert_eq!(file_workers(0, 16, BATCH), 0);
+    assert_eq!(file_workers(8, 0, 0), 0);
+    assert_eq!(file_workers(8, 1, u64::MAX), 1);
+    assert_eq!(file_workers(8, 16, BATCH), 1);
+    assert_eq!(file_workers(8, 17, 0), 2);
+    assert_eq!(file_workers(8, 16, BATCH + 1), 2);
+    assert_eq!(file_workers(8, 33, BATCH + 1), 3);
+    assert_eq!(file_workers(8, usize::MAX, u64::MAX), 8);
+}
+
+#[test]
 fn balances_file_chunks_by_size() {
     let fixture = ccusage_test_support::fs_fixture!({
-        "large-a.jsonl": "x".repeat(100),
+        "large-a.jsonl": "x".repeat(512 * 1024),
         "small-a.jsonl": "x",
         "small-b.jsonl": "x",
-        "large-b.jsonl": "x".repeat(100),
+        "large-b.jsonl": "x".repeat(512 * 1024),
     });
     let files = [
         "large-a.jsonl",
@@ -51,7 +201,17 @@ fn balances_file_chunks_by_size() {
                 .sum::<u64>()
         })
         .collect::<Vec<_>>();
-    assert_eq!(chunk_sizes, vec![101, 101]);
+    assert_eq!(chunk_sizes, vec![512 * 1024 + 1; 2]);
+
+    let caller = std::thread::current().id();
+    let threads = super::map_parallel_with(
+        &files,
+        super::plan_reads(false, 2, Some(files.len())),
+        Split::BySize(PathBuf::as_path),
+        |_: &mut (), _| std::thread::current().id(),
+    );
+    assert!(threads.iter().all(|id| *id != caller));
+    assert_ne!(threads[0], threads[3]);
 }
 
 #[test]
@@ -92,6 +252,10 @@ fn handles_empty_input() {
     let empty: Vec<std::path::PathBuf> = Vec::new();
 
     assert!(map_parallel(&empty, false, Split::BySize(PathBuf::as_path), |_| 0_u8).is_empty());
+    let plan = super::plan_reads(false, 2, None);
+    assert!(
+        super::map_parallel_with(&empty, plan, Split::ByCount, |_: &mut (), _| 0_u8).is_empty()
+    );
 }
 
 #[test]

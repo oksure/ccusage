@@ -80,6 +80,60 @@ pub const fn plan_reads(
     }
 }
 
+// NOTE(2026-12-26): A reader per tiny log makes thread startup dominate mixed reports. Keep enough readers for both large files and large numbers of small files.
+#[cfg_attr(verus_keep_ghost, verus_spec(n =>
+    ensures
+        n <= limit && n <= files,
+        (n == 0) == (limit == 0 || files == 0),
+        n < limit && n < files ==> n * 16 >= files && n * 524_288 >= bytes,
+        n > 0 ==> (n - 1) * 16 < files || (n - 1) * 524_288 < bytes,
+))]
+pub(crate) const fn file_workers(limit: usize, files: usize, bytes: u64) -> usize {
+    let cap = if files < limit { files } else { limit };
+    if cap == 0 {
+        return 0;
+    }
+    let by_count = 1 + (files - 1) / 16;
+    let by_size = if bytes == 0 {
+        0
+    } else {
+        1 + (bytes - 1) / 524_288
+    };
+    if by_count >= cap || by_size >= cap as u64 {
+        cap
+    } else if by_size > by_count as u64 {
+        by_size as usize
+    } else {
+        by_count
+    }
+}
+
+// NOTE(2026-12-26): Each JSON reader holds a complete document alongside the decoded rows. Aim for 32 MiB of input across readers while keeping eight readers for CPU-intensive parsing.
+#[cfg_attr(verus_keep_ghost, verus_spec(n =>
+    ensures
+        n <= limit,
+        limit <= 8 ==> n == limit,
+        limit > 8 ==> n >= 8,
+        (files == 0 || bytes == 0) ==> n == limit,
+        files > 0 && bytes > 0 && n > 8 ==> (n - 1) * bytes < 33_554_432 * files,
+        n < limit ==> n * bytes >= 33_554_432 * files,
+))]
+#[cfg_attr(verus_keep_ghost, verifier::nonlinear)]
+pub(crate) const fn document_workers(limit: usize, files: usize, bytes: u64) -> usize {
+    if limit <= 8 || files == 0 || bytes == 0 {
+        return limit;
+    }
+    let budget = 32 * 1024 * 1024 * files as u128;
+    let readers = 1 + (budget - 1) / bytes as u128;
+    if readers >= limit as u128 {
+        limit
+    } else if readers < 8 {
+        8
+    } else {
+        readers as usize
+    }
+}
+
 // NOTE(2026-11-21, #2476): Codex parsing gets faster with every core on 2-, 4- and 12-core machines, but on a 32-vCPU box it stops at about 22 parsers, and 32 parsers only add 23-29% CPU. Above 16 cores use 16 parsers, or two thirds of the cores once that is more (25 cores and up), until the contention past that point is understood.
 #[cfg_attr(verus_keep_ghost, verus_spec(workers =>
     ensures
@@ -99,9 +153,27 @@ pub(crate) const fn grouped_workers(available: usize) -> usize {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(wake =>
+    ensures
+        wake == (waiting > 0 && pending > 0 &&
+            (waiting >= spawned || pending > 4 * (spawned - waiting))),
+))]
+pub(crate) const fn wake_path_reader(spawned: usize, waiting: usize, pending: usize) -> bool {
+    waiting != 0 && pending != 0 && (waiting >= spawned || (pending - 1) / 4 >= spawned - waiting)
+}
+
 #[cfg(test)]
 mod tests {
     use super::plan_reads;
+
+    #[test]
+    fn path_readers_wake_for_an_idle_pool_and_a_growing_backlog() {
+        assert!(!super::wake_path_reader(8, 0, 100));
+        assert!(super::wake_path_reader(8, 8, 1));
+        assert!(!super::wake_path_reader(8, 7, 1));
+        assert!(!super::wake_path_reader(8, 6, 8));
+        assert!(super::wake_path_reader(8, 6, 9));
+    }
 
     #[test]
     fn dropping_a_slot_does_not_replenish_the_plan() {

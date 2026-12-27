@@ -11,7 +11,7 @@ use ccusage_core::{
 use ccusage_test_support::{Environment, fs_fixture};
 use jiff::tz::TimeZone as JiffTimeZone;
 
-fn load_daily(shared: &SharedArgs, diagnostics: &Diagnostics) -> crate::load::DailySummaries {
+fn load_daily(shared: &SharedArgs, diagnostics: &Diagnostics) -> crate::load::ReportSummaries {
     crate::load_daily_summaries_with_detection_progress(
         shared,
         None,
@@ -840,6 +840,29 @@ fn null_contract_rejections_claude_code_writes_stay_quiet() {
 }
 
 #[test]
+fn daily_keeps_both_session_claims_when_a_later_file_supplies_the_winner() {
+    let fixture = fs_fixture!({
+        "projects/demo/a.jsonl": r#"{"timestamp":"2026-05-22T02:34:40Z","sessionId":"a","requestId":"r","message":{"id":"m","usage":{"input_tokens":10,"output_tokens":1}}}"#,
+        "projects/demo/b.jsonl": r#"{"timestamp":"2026-05-22T02:34:40Z","sessionId":"b","requestId":"r","message":{"id":"m","usage":{"input_tokens":10,"output_tokens":37}}}"#,
+    });
+    Environment::with_vars([(
+        "CLAUDE_CONFIG_DIR",
+        Some(fixture.root().as_os_str().to_os_string()),
+    )])
+    .run(|| {
+        let shared = SharedArgs {
+            mode: CostMode::Display,
+            ..SharedArgs::default()
+        };
+        let daily = load_daily(&shared, &Diagnostics::new("claude"));
+        assert_eq!(daily.summaries.len(), 1);
+        assert_eq!(daily.summaries[0].input_tokens, 10);
+        assert_eq!(daily.summaries[0].output_tokens, 37);
+        assert_eq!(daily.sessions, [Arc::from("a"), Arc::from("b")].into());
+    });
+}
+
+#[test]
 fn collects_sessions_of_counted_main_thread_usage_only() {
     let fixture = fs_fixture!({
         "projects/project-a/session-a.jsonl": r#"{"timestamp":"2026-01-02T10:00:00.000Z","sessionId":"session-a","requestId":"req-a","message":{"id":"msg-a","model":"claude-sonnet-4-20250514","usage":{"input_tokens":100,"output_tokens":1}}}"#,
@@ -1223,7 +1246,8 @@ fn requestless_daily_content_blocks_collapse_only_along_their_transcript_chain()
         let path = fixture.path("projects/project-a/session-a/chat.jsonl");
         let loaded =
             read_daily_usage_file(&path, &jiff::tz::TimeZone::UTC, CostMode::Display, None);
-        let (deduped, _) = crate::dedupe::dedupe_files(vec![(path, loaded)]);
+        let (deduped, _) =
+            crate::dedupe::dedupe_borrowed(std::iter::once(loaded.as_slice()), loaded.len());
 
         if deduped.len() != responses {
             failures.push(format!(
@@ -1574,12 +1598,10 @@ fn daily_summaries_keep_label_order_for_extended_years() {
             entry.date = ccusage_core::cli::IsoDate::from_ymd(y, m, d).unwrap();
             entry
         })
-        .collect();
+        .collect::<Vec<_>>();
     let daily = super::DailyEntries {
-        deduped: super::DedupedDailyEntries {
-            entries,
-            copies: Vec::new(),
-        },
+        entries: entries.iter().collect(),
+        copies: Vec::new(),
         detected: true,
     };
     for group_by_project in [false, true] {
@@ -1605,6 +1627,7 @@ struct DailyEntryFixture {
 
 fn daily_loaded_entry(fixture: DailyEntryFixture) -> ClaudeEntry {
     ClaudeEntry {
+        repeats: 0,
         key: super::DedupKey {
             timestamp: TimestampMs::from_millis(1_774_000_000_000),
             session_id: Arc::from("session-a"),
@@ -1695,4 +1718,108 @@ fn since_detection_ignores_pruned_fork_copy_only_transcripts() {
             assert_eq!(daily.detected, detected, "{lines:?}");
         })
     }
+}
+
+#[test]
+fn packs_only_identical_parent_blocks_with_both_ids() {
+    let original = serde_json::json!({
+        "timestamp": "2026-05-22T02:34:40.000Z",
+        "sessionId": "session-a",
+        "requestId": "req-a",
+        "message": {"id":"msg-a", "model":"claude-sonnet-4-20250514", "usage":{"input_tokens":10, "output_tokens":1}},
+    });
+    let count = |first: &serde_json::Value, last: &serde_json::Value| {
+        let lines = format!("{first}\n{last}\n");
+        let fixture = fs_fixture!({ "projects/project-a/session-a.jsonl": lines, });
+        read_daily_usage_file(
+            &fixture.path("projects/project-a/session-a.jsonl"),
+            &JiffTimeZone::UTC,
+            CostMode::Display,
+            None,
+        )
+        .len()
+    };
+    assert_eq!(count(&original, &original), 1);
+    for (key, value) in [
+        ("/message/usage/output_tokens", serde_json::json!(41)),
+        ("/timestamp", serde_json::json!("2026-05-22T02:34:42.000Z")),
+        ("/requestId", serde_json::json!("req-b")),
+        ("/sessionId", serde_json::json!("session-b")),
+        ("/message/id", serde_json::json!("msg-b")),
+        ("/message/model", serde_json::json!("another")),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(key).unwrap() = value;
+        assert_eq!(count(&original, &changed), 2, "{key}");
+    }
+    let mut priced = original.clone();
+    priced["costUSD"] = serde_json::json!(1.25);
+    assert_eq!(count(&original, &priced), 2);
+    let mut side = original.clone();
+    side["isSidechain"] = serde_json::json!(true);
+    assert_eq!(count(&side, &side), 2);
+    for field in ["requestId", "message.id"] {
+        let mut without = original.clone();
+        if field == "message.id" {
+            without["message"].as_object_mut().unwrap().remove("id");
+        } else {
+            without.as_object_mut().unwrap().remove(field);
+        }
+        assert_eq!(count(&without, &without), 2);
+        let mut empty = original.clone();
+        *empty
+            .pointer_mut(if field == "message.id" {
+                "/message/id"
+            } else {
+                "/requestId"
+            })
+            .unwrap() = serde_json::json!("");
+        assert_eq!(count(&empty, &empty), 0, "invalid {field}");
+    }
+}
+
+#[test]
+fn packed_blocks_preserve_session_claims_and_the_following_completion() {
+    let line = r#"{"timestamp":"2026-05-22T02:34:40.000Z","sessionId":"session-a","requestId":"req-a","message":{"id":"msg-a","model":"claude-sonnet-4-20250514","usage":{"input_tokens":10,"output_tokens":1}}}"#;
+    let original = line.replace("session-a", "original");
+    let mut completed: serde_json::Value = serde_json::from_str(line).unwrap();
+    completed["isSidechain"] = true.into();
+    completed["message"]["usage"]["output_tokens"] = 41.into();
+    let lines = format!("{line}\n").repeat(514);
+    let fixture = fs_fixture!({
+        "projects/project-a/original.jsonl": original,
+        "projects/project-a/session-a.jsonl": lines,
+        "projects/project-a/complete.jsonl": completed.to_string(),
+    });
+    let load = |name: &str| {
+        read_daily_usage_file(
+            &fixture.path(format!("projects/project-a/{name}.jsonl")),
+            &JiffTimeZone::UTC,
+            CostMode::Display,
+            None,
+        )
+    };
+    let rows = load("session-a");
+    assert_eq!(
+        rows.iter().map(|r| r.repeats).collect::<Vec<_>>(),
+        [255, 255, 1]
+    );
+    let borrowed = rows.iter().collect::<Vec<_>>();
+    assert_eq!(crate::dedupe::logical_rows(&borrowed).count(), 514);
+
+    let batches = [load("original"), rows, load("complete")];
+    let (winners, copies) = crate::dedupe::dedupe_borrowed(
+        batches.iter().map(Vec::as_slice),
+        batches.iter().map(Vec::len).sum(),
+    );
+    assert_eq!(winners.len(), 1);
+    assert_eq!(winners[0].usage.output_tokens, 41);
+    assert_eq!(&*winners[0].key.session_id, "session-a");
+    assert_eq!(copies.len(), 515);
+    assert!(
+        copies[..514]
+            .iter()
+            .all(|(slot, id)| *slot == 0 && &**id == "session-a")
+    );
+    assert_eq!(copies[514], (0, Arc::from("original")));
 }

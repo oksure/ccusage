@@ -13,15 +13,16 @@ catalogs:
     vitepress: 2.0.0-alpha.21
     vitepress-plugin-group-icons: ^1.8.2
     vitepress-plugin-llms: ^1.15.0
+    vue: 3.5.48
   telemetry:
     '@ark/aot': 3.0.11
     '@cloudflare/workers-types': ^5.20261217.1
     '@tanstack/charts': ^1.6.1
-    '@void/svelte': 1.19.1
+    '@void/svelte': 1.20.0
     arktype: 3.0.11
     hono: ^5.0.5
     svelte: ^5.63.0
-    vite: ^8.4.5
+    vite: ^8.4.6
     vitest: ^5.1.2
     void: 1.19.1
   types:

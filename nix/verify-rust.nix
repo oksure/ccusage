@@ -86,6 +86,7 @@ runCommand "verify-rust"
     verify ${../rust/adapters/claude/src/commands/statusline/cache/decision.rs} decide
     verify ${../rust/adapters/claude/src/commands/statusline/cache/session.rs} session_name 2
     verify ${../rust/adapters/claude/src/commands/statusline/context/percentage.rs} rounded_percent
+    verify_module ${../rust/adapters/claude/src/paths/drvfs/policy.rs} 2 use_readers
     verify ${../rust/adapters/claude/src/paths/probe.rs} probe_window
     verify ${../rust/adapters/claude/src/paths/probe.rs} combined_bound
     verify ${../rust/adapters/claude/src/paths/probe.rs} ProbeWindow::extend
@@ -99,9 +100,15 @@ runCommand "verify-rust"
     verify ${../rust/adapters/common/src/jsonl/encoding.rs} alternate_encoding
     verify ${../rust/adapters/common/src/parallel/readers.rs} plan_reads
     verify ${../rust/adapters/common/src/parallel/readers.rs} ReadWorkers::take_slot
+    verify ${../rust/adapters/common/src/parallel/readers.rs} file_workers
+    verify ${../rust/adapters/common/src/parallel/readers.rs} document_workers
     verify ${../rust/adapters/common/src/parallel/readers.rs} grouped_workers
+    verify ${../rust/adapters/common/src/parallel/readers.rs} wake_path_reader
     verify ${../rust/adapters/common/src/sqlite/session.rs} open
     verify ${../rust/adapters/common/src/sqlite/session.rs} count
+    verify_module ${../rust/crates/ccusage-alloc-counter/src/stats.rs} 6 Stats::record
+    verify_module ${../rust/crates/ccusage-core/src/profiler/allocations.rs} 9 AllocationTotals::since AllocationTotals::plus AllocationTotals::record_flush two_flushes_count_once
+    verify_module ${../rust/crates/ccusage-json-array/src/selection.rs} 3 empty Selection::record Selection::into_rows
     verify ${../rust/adapters/common/src/walk/queue.rs} take_next
     verify ${../rust/adapters/copilot/src/loader/balance.rs} claim_gap
     verify ${../rust/adapters/copilot/src/loader/balance.rs} count_requests
