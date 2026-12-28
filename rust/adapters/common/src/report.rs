@@ -189,12 +189,12 @@ fn breakdown_rows(row: &UsageSummary, compact: bool, shared: &SharedArgs) -> Vec
     for breakdown in &row.model_breakdowns {
         if compact {
             let mut values = vec![
+                String::new(),
                 color(
                     shared,
                     format_breakdown_model_label(&breakdown.model_name),
                     Color::Grey,
                 ),
-                String::new(),
                 color(shared, format_number(breakdown.input_tokens), Color::Grey),
                 color(shared, format_number(breakdown.output_tokens), Color::Grey),
                 String::new(),
@@ -206,12 +206,12 @@ fn breakdown_rows(row: &UsageSummary, compact: bool, shared: &SharedArgs) -> Vec
             rows.push(values);
         } else {
             let mut values = vec![
+                String::new(),
                 color(
                     shared,
                     format_breakdown_model_label(&breakdown.model_name),
                     Color::Grey,
                 ),
-                String::new(),
                 color(shared, format_number(breakdown.input_tokens), Color::Grey),
                 color(shared, format_number(breakdown.output_tokens), Color::Grey),
                 color(
@@ -261,10 +261,11 @@ pub fn report_json(
             )
         })
         .collect::<Vec<_>>();
-    serde_json::json!({
-        rows_key(kind): rows_json,
-        "totals": ccusage_core::totals_json(rows),
-    })
+    ccusage_core::report_with_totals(
+        rows_key(kind),
+        serde_json::Value::Array(rows_json),
+        ccusage_core::totals_json(rows),
+    )
 }
 
 fn rows_key(kind: AgentReportKind) -> &'static str {
@@ -380,10 +381,19 @@ mod tests {
         let rows = enabled_breakdown_rows(&row, false, &shared);
 
         assert_eq!(rows.len(), 2);
-        assert!(rows[0][0].contains("└─ model-a"));
-        assert!(rows[1][0].contains("└─ model-b"));
+        assert!(rows[0][0].is_empty());
+        assert!(rows[1][0].is_empty());
+        assert!(rows[0][1].contains("└─ model-a"));
+        assert!(rows[1][1].contains("└─ model-b"));
         assert_eq!(rows[0][6], "103");
         assert_eq!(rows[1][6], "69");
+
+        let compact_rows = enabled_breakdown_rows(&row, true, &shared);
+        assert_eq!(compact_rows.len(), 2);
+        assert!(compact_rows[0][0].is_empty());
+        assert!(compact_rows[1][0].is_empty());
+        assert!(compact_rows[0][1].contains("└─ model-a"));
+        assert!(compact_rows[1][1].contains("└─ model-b"));
 
         let subtotal: u64 = row
             .model_breakdowns

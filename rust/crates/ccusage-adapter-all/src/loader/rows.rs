@@ -1,14 +1,18 @@
 use std::{
     collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::Path,
-    sync::{Arc, mpsc},
+    sync::{Arc, Mutex, PoisonError, mpsc},
     thread,
 };
 
 use ccusage_adapter_common::{rows::SourceRow, source::LoadKind};
 use ccusage_core::parallel::spawn_scoped_worker;
 
-use super::{BaseRows, RunSource, plan::load_specs};
+use super::{
+    BaseRows, RunSource,
+    plan::{load_serial, load_specs},
+};
 use crate::{
     Diagnostics, PricingMap, Result, Skip, SkipKind,
     cli::SharedArgs,
@@ -24,6 +28,7 @@ pub(super) fn load_day_rows(
     sources: &[RunSource<'_>],
     pricing: &BTreeMap<&'static str, Arc<PricingMap>>,
 ) -> Result<BaseRows<DayRow>> {
+    let _span = ccusage_core::profiler::span("all.load_day_rows");
     load_base_rows(
         LoadKind::Day,
         shared,
@@ -48,6 +53,7 @@ pub(super) fn load_session_rows(
     sources: &[RunSource<'_>],
     pricing: &BTreeMap<&'static str, Arc<PricingMap>>,
 ) -> Result<BaseRows<SourceRow>> {
+    let _span = ccusage_core::profiler::span("all.load_session_rows");
     load_base_rows(LoadKind::Session, shared, sources, pricing, |row, _| {
         Some(row)
     })
@@ -67,8 +73,15 @@ fn load_base_rows<R>(
                 crate::progress::usage_load_output_is_tty(),
             ),
     );
-    let specs = load_specs(load_kind, sources, pricing);
-    let loaded = load_agent_rows_parallel(specs, &mut progress)?;
+    let loaded = if shared.single_thread {
+        load_serial(load_kind, sources, pricing, &mut progress)?
+    } else {
+        let overlap = ccusage_adapter_common::ReadOverlap::default();
+        load_agent_rows_parallel(
+            load_specs(load_kind, sources, pricing, &overlap),
+            &mut progress,
+        )?
+    };
     let mut detected_agents = Vec::new();
     let mut rows = Vec::new();
     let mut diagnostics = Vec::with_capacity(loaded.len());
@@ -96,6 +109,7 @@ fn load_base_rows<R>(
 }
 
 pub(super) fn finish_sessions(rows: Vec<SourceRow>, shared: &SharedArgs) -> Vec<ReportRow> {
+    let _span = ccusage_core::profiler::span("all.finish_sessions");
     let mut rows = rows.into_iter().map(ReportRow::Source).collect::<Vec<_>>();
     ccusage_core::sort::stable_by(&mut rows, |a, b| {
         let cost_order = match crate::cli::session_cost_ordering(shared) {
@@ -114,6 +128,7 @@ pub(super) fn finish_days(
     bucket: Bucket,
     shared: &SharedArgs,
 ) -> Vec<ReportRow> {
+    let _span = ccusage_core::profiler::span("all.finish_days");
     let mut aggregated = aggregate_rows(rows, bucket);
     sort_rows(&mut aggregated, &shared.order.unwrap_or_default());
     aggregated
@@ -127,23 +142,29 @@ pub(crate) fn load_agent_rows_parallel(
         progress.start(spec.progress_agent);
     }
 
+    // NOTE(2026-12-26): Claude and OpenCode exchange session claims. A fourth worker lets other sources make progress while those two and Codex read files.
+    const SOURCE_LIMIT: usize = 4;
+    let count = specs.len();
+    let jobs = &Mutex::new(specs.into_iter());
     thread::scope(|scope| {
         let (sender, receiver) = mpsc::channel();
-        let mut handles = Vec::with_capacity(specs.len());
-        for spec in specs {
+        for _ in 0..count.min(SOURCE_LIMIT) {
             let sender = sender.clone();
-            handles.push((
-                spec.index,
-                spec.progress_agent,
-                spawn_scoped_worker(scope, move || {
-                    let result = (spec.load)();
+            spawn_scoped_worker(scope, move || {
+                loop {
+                    let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some(spec) = job else {
+                        break;
+                    };
+                    let result = catch_unwind(AssertUnwindSafe(spec.load))
+                        .unwrap_or_else(|_| Err(crate::cli_error("agent loader panicked")));
                     let _ = sender.send((spec.index, spec.agent, spec.progress_agent, result));
-                }),
-            ));
+                }
+            });
         }
         drop(sender);
 
-        let mut loaded = Vec::with_capacity(handles.len());
+        let mut loaded = Vec::with_capacity(count);
         let mut errors = Vec::new();
         for (index, agent, progress_agent, result) in receiver {
             match result {
@@ -159,13 +180,6 @@ pub(crate) fn load_agent_rows_parallel(
                     progress.fail(progress_agent);
                     errors.push((index, error));
                 }
-            }
-        }
-
-        for (index, progress_agent, handle) in handles {
-            if handle.join().is_err() {
-                progress.fail(progress_agent);
-                errors.push((index, crate::cli_error("agent loader panicked")));
             }
         }
 

@@ -1,6 +1,8 @@
 mod adapter;
 mod cli;
 mod http;
+#[cfg(feature = "profiling")]
+mod profiling;
 mod telemetry;
 
 use std::process::ExitCode;
@@ -8,7 +10,10 @@ use std::process::ExitCode;
 use ccusage_cli::Command;
 use ccusage_core::{Result, pricing};
 
-#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "musl")))]
+#[cfg(all(
+    any(target_os = "macos", all(target_os = "linux", target_env = "musl")),
+    not(feature = "profiling")
+))]
 #[global_allocator]
 static GLOBAL_ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -22,26 +27,33 @@ fn install_embedded_snapshots() {
 }
 
 fn main() -> Result<ExitCode> {
-    if telemetry::run_sender() {
+    if telemetry::run_sender(&http::Telemetry) {
         return Ok(ExitCode::SUCCESS);
     }
     install_embedded_snapshots();
-    pricing::set_json_fetcher(http::fetch_json);
+    pricing::set_json_fetcher(&http::Catalogues);
     let command = match cli::parse() {
         Ok(Some(command)) => command,
         Ok(None) => return Ok(ExitCode::SUCCESS),
         Err(status) => return Ok(status),
     };
     telemetry::start(Some(&command));
-    let result = match command {
-        Command::All(args) => adapter::all::run(args),
-        Command::Claude { report, project } => {
-            adapter::claude::run_report(report, project.as_deref())
+    #[cfg(feature = "profiling")]
+    profiling::start();
+    let result = ccusage_core::profile!(
+        "command",
+        match command {
+            Command::All(args) => adapter::all::run(args),
+            Command::Claude { report, project } => {
+                adapter::claude::run_report(report, project.as_deref())
+            }
+            Command::Statusline(args) => adapter::claude::run_statusline(args),
+            Command::Agent(agent, args) => adapter::all::runner(agent, args),
+            Command::Telemetry(action) => telemetry::run(action),
         }
-        Command::Statusline(args) => adapter::claude::run_statusline(args),
-        Command::Agent(agent, args) => adapter::all::runner(agent, args),
-        Command::Telemetry(action) => telemetry::run(action),
-    };
+    );
+    #[cfg(feature = "profiling")]
+    ccusage_core::profiler::finish();
     result?;
     Ok(ExitCode::SUCCESS)
 }

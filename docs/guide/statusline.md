@@ -30,7 +30,7 @@ In auto mode, changes to a Codex home's configured service tier update fallback 
 🤖 GPT-6 Sol (medium) | Est. $0.23 session / $1.23 today | 15,000 tokens
 ```
 
-Codex refreshes the resource approximately once per second. Log aggregation runs in the background: the provider shows a loading message initially and keeps the last completed summary while refreshing, so a slow log scan does not block native rendering. Each thread has its own cached display. ccusage reuses its existing model, service-tier, fork and pricing calculations, with embedded pricing and `pricingOverrides` and no network requests. No MCP SDK or additional runtime is bundled, and the app-only tool is excluded from model-facing tool declarations.
+Codex refreshes the resource approximately once per second. Log aggregation runs in the background: the provider shows a loading message initially and keeps the last completed summary while refreshing, so a slow log scan does not block native rendering. Each thread has its own cached display. When you switch threads, ccusage can reuse today’s total while the log files, date, time zone, configured service tier and `--speed` setting stay the same. It still loads the new thread’s session total. ccusage reuses its existing model, service-tier, fork and pricing calculations, with embedded pricing and `pricingOverrides` and no network requests. No MCP SDK or additional runtime is bundled, and the app-only tool is excluded from model-facing tool declarations.
 
 For a custom Codex home, set its path explicitly in the MCP server registration, as Codex does not inherit `CODEX_HOME` into MCP servers by default:
 
@@ -69,7 +69,7 @@ Add this to your `~/.claude/settings.json` or `~/.config/claude/settings.json`:
 {
 	"statusLine": {
 		"type": "command",
-		"command": "bun x ccusage statusline",
+		"command": "bun x --bun ccusage statusline",
 		"padding": 0
 	}
 }
@@ -101,6 +101,10 @@ Add this to your `~/.claude/settings.json` or `~/.config/claude/settings.json`:
 The `claude x` option requires the native version of Claude Code (not the npm version). If you installed Claude Code via npm, use the `bun x` or `npx` options instead.
 :::
 
+Claude Code starts the command on each refresh. Place [`--bun`](https://bun.com/docs/pm/bunx) before `ccusage` to run the launcher in Bun and avoid starting Node.js each time. The native binary still reads the hook data from stdin.
+
+Bun can reuse a local or cached copy of `ccusage`. To [choose the version](./installation.md#direct-execution-npx-bunx) for your hook, use `ccusage@latest` for the registry’s `latest` tag or pin an exact version.
+
 By default, statusline uses **offline mode** with cached pricing data for optimal performance.
 
 #### Online Mode (Optional)
@@ -111,7 +115,7 @@ If you need the latest pricing data from LiteLLM API, you can explicitly enable 
 {
 	"statusLine": {
 		"type": "command",
-		"command": "bun x ccusage statusline --no-offline", // Fetches latest pricing from API
+		"command": "bun x --bun ccusage statusline --no-offline", // Fetches latest pricing from API
 		"padding": 0
 	}
 }
@@ -125,7 +129,7 @@ You can enhance the burn rate display with visual indicators:
 {
 	"statusLine": {
 		"type": "command",
-		"command": "bun x ccusage statusline --visual-burn-rate emoji", // Add emoji indicators
+		"command": "bun x --bun ccusage statusline --visual-burn-rate emoji", // Add emoji indicators
 		"padding": 0
 	}
 }
@@ -141,7 +145,7 @@ You can control how session costs are calculated and displayed:
 {
 	"statusLine": {
 		"type": "command",
-		"command": "bun x ccusage statusline --cost-source both", // Show both CC and ccusage costs
+		"command": "bun x --bun ccusage statusline --cost-source both", // Show both CC and ccusage costs
 		"padding": 0
 	}
 }
@@ -196,6 +200,16 @@ The statusline command:
 - Can be configured to use online mode with `--no-offline` for latest pricing data
 - Sends the anonymous daily [telemetry](/guide/telemetry) ping at most once per UTC day without printing a notice, from a detached background process so the statusline never waits for it. Opt out with `ccusage telemetry disable`, `CCUSAGE_TELEMETRY_DISABLED=1`, or an explicit `--offline`
 
+#### Cached history
+
+With `--cache`, ccusage can reuse the totals it calculated from local logs. Each invocation still reads the current Claude Code hook for the model, effort, reported cost and context usage. It also updates the time left in the active block. The [cost source](#cost-source-options) determines which session cost you see.
+
+A change to the tracked transcript, data roots, local day, pricing overrides or required cost calculation can invalidate the history before the refresh interval ends. Changes in other sessions can take until the next refresh to appear. Use `--no-cache` to bypass both caches.
+
+On Unix, ccusage also keeps an index of older transcripts for up to five minutes. It checks file metadata on every refresh, rereads the active transcript and recalculates costs. The index stores no prices or message text. A rewrite that preserves a file’s identity, size and timestamps can escape detection while the index is in use.
+
+When Claude Code supplies the session cost, ccusage can skip older files based on their modification time and the timestamps near the end of each file. This applies even with `--no-cache`. If you insert recent entries into the middle of an old transcript, update its modification time so the next scan includes it.
+
 ### Beta Notice
 
 ⚠️ This feature is currently in **beta**. More customization options and features are coming soon:
@@ -220,16 +234,16 @@ The `--cost-source` option controls how session costs are calculated and display
 
 ```bash
 # Default auto mode
-bun x ccusage statusline
+bun x --bun ccusage statusline
 
 # Always use ccusage calculation
-bun x ccusage statusline --cost-source ccusage
+bun x --bun ccusage statusline --cost-source ccusage
 
 # Always use Claude Code cost
-bun x ccusage statusline --cost-source cc
+bun x --bun ccusage statusline --cost-source cc
 
 # Show both costs for comparison
-bun x ccusage statusline --cost-source both
+bun x --bun ccusage statusline --cost-source both
 ```
 
 **Settings.json configuration:**
@@ -238,7 +252,7 @@ bun x ccusage statusline --cost-source both
 {
 	"statusLine": {
 		"type": "command",
-		"command": "bun x ccusage statusline --cost-source both",
+		"command": "bun x --bun ccusage statusline --cost-source both",
 		"padding": 0
 	}
 }
@@ -277,7 +291,7 @@ You can customize the context usage color thresholds using command-line options 
 **Command-line usage:**
 
 ```bash
-bun x ccusage statusline --context-low-threshold 60 --context-medium-threshold 90
+bun x --bun ccusage statusline --context-low-threshold 60 --context-medium-threshold 90
 ```
 
 **Configuration file usage:**
@@ -293,7 +307,7 @@ With these settings:
 
 ```json
 {
-	"command": "bun x ccusage statusline --context-low-threshold 60 --context-medium-threshold 90",
+	"command": "bun x --bun ccusage statusline --context-low-threshold 60 --context-medium-threshold 90",
 	"timeout": 5000
 }
 ```
@@ -304,7 +318,7 @@ You can enhance the burn rate display with visual status indicators using the `-
 
 ```bash
 # Add to your settings.json command
-bun x ccusage statusline --visual-burn-rate emoji
+bun x --bun ccusage statusline --visual-burn-rate emoji
 ```
 
 **Available options:**

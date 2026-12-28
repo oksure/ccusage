@@ -117,28 +117,52 @@
     "litellm": {
       "flake": false,
       "locked": {
-        "narHash": "sha256-o1WnRViUvNScIQVyWZ0J2AcImRRLqGiMb+/e3XBduQo=",
+        "narHash": "sha256-5hTYZeHF3V67IvKvw0A9kF6eMoqqWGHK4tYWD6WVhlU=",
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/92e8285a7e92fdfb300419b406d6c397b00ceebd/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/ac2f4990faf0deb1fd4a5a3b9ec1920d68b470b5/model_prices_and_context_window.json"
       },
       "original": {
         "type": "file",
-        "url": "https://raw.githubusercontent.com/BerriAI/litellm/92e8285a7e92fdfb300419b406d6c397b00ceebd/model_prices_and_context_window.json"
+        "url": "https://raw.githubusercontent.com/BerriAI/litellm/ac2f4990faf0deb1fd4a5a3b9ec1920d68b470b5/model_prices_and_context_window.json"
       }
     },
     "models-dev": {
       "flake": false,
       "locked": {
-        "lastModified": 1797756696,
-        "narHash": "sha256-76ebzGKnZw/xrkfwuh/KNsVu1W80UxlSEM7bigAFTuc=",
+        "lastModified": 1798440780,
+        "narHash": "sha256-okSLtd4oZ/o4dxn7kj2nHsGaHWBv7vRKPJjODu1GFfQ=",
         "owner": "anomalyco",
         "repo": "models.dev",
-        "rev": "77a04af251306262e8d534afbd0d2287eea04bee",
+        "rev": "add103a703a0ac0d921062cef5c9cbed6a90e6e5",
         "type": "github"
       },
       "original": {
         "owner": "anomalyco",
         "repo": "models.dev",
+        "type": "github"
+      }
+    },
+    "moonbit": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "treefmt-nix": [
+          "treefmt-nix"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798188351,
+        "narHash": "sha256-NKFsGJczGNB+CaFdLmiPrQoHVHnrjla0IZWMkmCf2gU=",
+        "owner": "moonbit-community",
+        "repo": "moonbit-overlay",
+        "rev": "8051e7c533c37c3d7742885cbca01a3ecffff4d2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "moonbit-community",
+        "repo": "moonbit-overlay",
+        "rev": "8051e7c533c37c3d7742885cbca01a3ecffff4d2",
         "type": "github"
       }
     },
@@ -216,6 +240,7 @@
         "flake-parts": "flake-parts_2",
         "litellm": "litellm",
         "models-dev": "models-dev",
+        "moonbit": "moonbit",
         "nixpkgs": "nixpkgs",
         "repo-hooks": "repo-hooks",
         "rust-overlay": "rust-overlay",

@@ -1,11 +1,15 @@
 use serde_json::json;
 
 use super::{
-    table::{empty_usage_table_message, format_last_activity_date, usage_table_columns},
+    table::{
+        breakdown_rows, empty_usage_table_message, format_last_activity_date, usage_table_columns,
+    },
     warnings::missing_pricing_warnings_for_models,
     *,
 };
-use crate::{ModelBreakdown, UsageSummary, cli::SharedArgs, resolve_tz};
+use crate::{
+    ModelBreakdown, UsageSummary, cli::SharedArgs, pricing::PricingRefreshFailures, resolve_tz,
+};
 
 #[test]
 fn last_activity_column_shows_the_date_in_the_report_timezone() {
@@ -76,6 +80,28 @@ fn focused_table_includes_cache_creation_by_default() {
 
     assert!(headers.contains(&"Cache Create"));
     assert_eq!(headers.len(), columns.len());
+}
+
+#[test]
+fn breakdown_rows_place_model_labels_in_models_column() {
+    let row = summary_with_breakdowns(vec![
+        breakdown("gemini-4-hydrogen", false),
+        breakdown("kimi-k2-thinking", false),
+    ]);
+    let shared = SharedArgs {
+        breakdown: true,
+        color: crate::cli::ColorChoice::Never,
+        ..SharedArgs::default()
+    };
+
+    for compact in [false, true] {
+        let rows = breakdown_rows(&row, compact, true, false, &shared);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0][0].is_empty());
+        assert!(rows[1][0].is_empty());
+        assert_eq!(rows[0][1], "  └─ gemini-4-hydrogen");
+        assert_eq!(rows[1][1], "  └─ kimi-k2-thinking");
+    }
 }
 
 #[test]
@@ -192,8 +218,29 @@ fn model_breakdown_json_includes_stored_cost_only_when_present() {
 }
 
 #[test]
+fn ordered_sections_hide_costs_without_losing_notes_or_changing_order() {
+    let report = ReportJson::sections(vec![
+        ("weekly", json!([{"cost": 2, "totalTokens": 5}])),
+        ("daily", json!([{"modelBreakdowns": [{"costUSD": 2}]}])),
+        ("totalCost", json!(2)),
+        ("totals", json!({"totalCost": 2, "totalTokens": 5})),
+        ("notes", json!(["costPerHour"])),
+    ]);
+    let args = SharedArgs {
+        json: true,
+        no_cost: true,
+        ..SharedArgs::default()
+    };
+    let report = json_output(&args).unwrap().prepare(report);
+    assert_eq!(
+        serde_json::to_string(&report).unwrap(),
+        r#"{"weekly":[{"totalTokens":5}],"daily":[{"modelBreakdowns":[{}]}],"totals":{"totalTokens":5},"notes":["costPerHour"]}"#
+    );
+}
+
+#[test]
 fn strip_cost_json_removes_cost_fields_recursively() {
-    let mut value = json!({
+    let value = json!({
         "daily": [
             {
                 "date": "2026-01-02",
@@ -216,6 +263,7 @@ fn strip_cost_json_removes_cost_fields_recursively() {
                 "costUSD": 1.5,
                 "burnRate": {
                     "tokensPerMinute": 10,
+                    "costPerHour": 0.5,
                     "cost": 0.25
                 },
                 "projection": {
@@ -231,10 +279,15 @@ fn strip_cost_json_removes_cost_fields_recursively() {
         }
     });
 
-    strip_cost_json(&mut value);
+    let args = SharedArgs {
+        jq: Some(".".into()),
+        no_cost: true,
+        ..SharedArgs::default()
+    };
+    let report = json_output(&args).unwrap().prepare(value);
 
     assert_eq!(
-        value,
+        serde_json::to_value(report).unwrap(),
         json!({
             "daily": [
                 {
@@ -273,23 +326,69 @@ fn missing_pricing_warnings_deduplicate_models() {
     assert_eq!(
         missing_pricing_warnings_for_models(
             ["gpt-5.2-codex", "claude-sonnet-4-20250514", "gpt-5.2-codex"],
-            false
+            false,
+            PricingRefreshFailures::default(),
         ),
         vec![
-            "WARN  Missing pricing for claude-sonnet-4-20250514; cost excludes this model. Update pricing or run again after LiteLLM has the model.",
-            "WARN  Missing pricing for gpt-5.2-codex; cost excludes this model. Update pricing or run again after LiteLLM has the model.",
+            "WARN  Missing pricing for claude-sonnet-4-20250514; cost excludes this model. Update pricing or run again after LiteLLM or models.dev lists the model.",
+            "WARN  Missing pricing for gpt-5.2-codex; cost excludes this model. Update pricing or run again after LiteLLM or models.dev lists the model.",
         ]
     );
 }
 
 #[test]
+fn missing_pricing_warnings_name_each_failed_refresh_and_its_fallback() {
+    const LITELLM: &str = "LiteLLM: invalid peer certificate: UnknownIssuer";
+    const MODELS_DEV: &str = "models.dev: connection refused";
+    for (failures, expected) in [
+        (
+            PricingRefreshFailures {
+                litellm: Some(LITELLM),
+                models_dev: None,
+            },
+            "Online pricing refresh failed (LiteLLM: invalid peer certificate: UnknownIssuer); using embedded LiteLLM pricing. Check your network or TLS proxy settings.",
+        ),
+        (
+            PricingRefreshFailures {
+                litellm: None,
+                models_dev: Some(MODELS_DEV),
+            },
+            "Online pricing refresh failed (models.dev: connection refused); using LiteLLM pricing and embedded models.dev pricing. Check your network or TLS proxy settings.",
+        ),
+        (
+            PricingRefreshFailures {
+                litellm: Some(LITELLM),
+                models_dev: Some(MODELS_DEV),
+            },
+            "Online pricing refresh failed (LiteLLM: invalid peer certificate: UnknownIssuer; models.dev: connection refused); using embedded pricing. Check your network or TLS proxy settings.",
+        ),
+    ] {
+        assert_eq!(
+            missing_pricing_warnings_for_models(["gpt-5.2-codex"], false, failures),
+            vec![format!(
+                "WARN  Missing pricing for gpt-5.2-codex; cost excludes this model. {expected}"
+            )],
+            "{failures:?}"
+        );
+    }
+}
+
+#[test]
 fn missing_pricing_warnings_mention_embedded_pricing_offline() {
-    assert_eq!(
-        missing_pricing_warnings_for_models(["gpt-5.2-codex"], true),
-        vec![
-            "WARN  Missing embedded pricing for gpt-5.2-codex; cost excludes this model. Run without --offline or update ccusage after pricing is added.",
-        ]
-    );
+    for failures in [
+        PricingRefreshFailures::default(),
+        PricingRefreshFailures {
+            litellm: Some("LiteLLM: not attempted"),
+            models_dev: Some("models.dev: not attempted"),
+        },
+    ] {
+        assert_eq!(
+            missing_pricing_warnings_for_models(["gpt-5.2-codex"], true, failures),
+            vec![
+                "WARN  Missing embedded pricing for gpt-5.2-codex; cost excludes this model. Run without --offline or update ccusage after pricing is added.",
+            ]
+        );
+    }
 }
 
 #[test]

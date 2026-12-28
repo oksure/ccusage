@@ -1,17 +1,60 @@
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    sync::{Condvar, Mutex, PoisonError},
+    sync::{
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
 };
 
-use ccusage_core::parallel::spawn_scoped_worker;
+use crate::{
+    ReadWorkers,
+    parallel::{grouped_workers, wake_path_reader},
+    plan_reads,
+};
 
 const PLAIN_PATH_BACKLOG: usize = 1024;
 
+/// A one-way hint scoped to two sources of a single report.
+/// Readers never wait for the other source.
+#[derive(Debug, Default)]
+pub struct ReadOverlap {
+    released: AtomicBool,
+}
+
+impl ReadOverlap {
+    const MIN_CORES: usize = 24;
+
+    pub fn grouped(&self) -> GroupedRead<'_> {
+        GroupedRead(self)
+    }
+
+    fn release(&self) {
+        self.released.store(true, Ordering::Relaxed);
+    }
+
+    fn holds_back(&self, workers: usize, spawned: usize) -> bool {
+        // NOTE(2026-12-27): Smaller pools left cores idle in mixed reports. Keep both pools unrestricted there.
+        workers >= Self::MIN_CORES
+            && spawned >= workers - grouped_workers(workers)
+            && !self.released.load(Ordering::Relaxed)
+    }
+}
+
+/// Releases the other pool even when setup fails before discovery starts.
+#[must_use]
+pub struct GroupedRead<'a>(&'a ReadOverlap);
+
+impl Drop for GroupedRead<'_> {
+    fn drop(&mut self) {
+        self.0.release();
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ReadWorkload {
-    PlainPaths,
+    PlainPaths(usize),
     GroupedFiles,
 }
 
@@ -25,12 +68,44 @@ pub type DiscoverFiles<'a> = dyn FnMut(&mut dyn FnMut(usize, PathBuf)) + 'a;
 
 pub fn read_discovered_paths<T: Send>(
     single_thread: bool,
+    discover: impl FnMut(&mut dyn FnMut(PathBuf)),
+    read: impl Fn(&PathBuf) -> T + Sync,
+) -> Vec<(PathBuf, T)> {
+    read_shared_paths(single_thread, None, discover, read)
+}
+
+/// Shares the available cores with a concurrent grouped scan in the same report.
+pub fn read_shared_paths<T: Send>(
+    single_thread: bool,
+    overlap: Option<&ReadOverlap>,
+    discover: impl FnMut(&mut dyn FnMut(PathBuf)),
+    read: impl Fn(&PathBuf) -> T + Sync,
+) -> Vec<(PathBuf, T)> {
+    read_paths(single_thread, usize::MAX, overlap, discover, read)
+}
+
+/// Limits background readers while discovery runs. A zero limit or
+/// single-threaded run visits every path on the calling thread.
+pub fn read_discovered_paths_with_limit<T: Send>(
+    single_thread: bool,
+    limit: usize,
+    discover: impl FnMut(&mut dyn FnMut(PathBuf)),
+    read: impl Fn(&PathBuf) -> T + Sync,
+) -> Vec<(PathBuf, T)> {
+    read_paths(single_thread, limit, None, discover, read)
+}
+
+fn read_paths<T: Send>(
+    single_thread: bool,
+    limit: usize,
+    overlap: Option<&ReadOverlap>,
     mut discover: impl FnMut(&mut dyn FnMut(PathBuf)),
     read: impl Fn(&PathBuf) -> T + Sync,
 ) -> Vec<(PathBuf, T)> {
     collect_discovered(
         single_thread,
-        ReadWorkload::PlainPaths,
+        ReadWorkload::PlainPaths(limit),
+        overlap,
         &mut |emit| discover(&mut |path| emit(0, path)),
         |file| {
             let result = read(&file.path);
@@ -42,12 +117,14 @@ pub fn read_discovered_paths<T: Send>(
 /// Reads files as discovery yields them. Parallel results have no ordering guarantee.
 pub fn read_discovered_files<T: Send>(
     single_thread: bool,
+    grouped: Option<GroupedRead<'_>>,
     discover: &mut DiscoverFiles<'_>,
     read: impl Fn(&DiscoveredFile) -> T + Sync,
 ) -> Vec<(DiscoveredFile, T)> {
     collect_discovered(
         single_thread,
         ReadWorkload::GroupedFiles,
+        grouped.as_ref().map(|guard| guard.0),
         discover,
         |file| {
             let result = read(&file);
@@ -59,14 +136,25 @@ pub fn read_discovered_files<T: Send>(
 fn collect_discovered<T: Send>(
     single_thread: bool,
     workload: ReadWorkload,
+    overlap: Option<&ReadOverlap>,
     discover: &mut DiscoverFiles<'_>,
     read: impl Fn(DiscoveredFile) -> T + Sync,
 ) -> Vec<T> {
-    if single_thread {
+    let available = if single_thread {
+        0
+    } else {
+        thread::available_parallelism().map_or(1, usize::from)
+    };
+    let overlap = overlap.filter(|_| available >= ReadOverlap::MIN_CORES);
+    let count = match workload {
+        ReadWorkload::PlainPaths(limit) => available.min(limit),
+        ReadWorkload::GroupedFiles => grouped_workers(available),
+    };
+    let Some(readers) = plan_reads(single_thread, count, None) else {
         let mut results = Vec::new();
         index_discovered(discover, &mut |file| results.push(read(file)));
         return results;
-    }
+    };
 
     let batches = Mutex::new(Vec::new());
     let consume = |files: &mut dyn Iterator<Item = DiscoveredFile>| {
@@ -76,7 +164,7 @@ fn collect_discovered<T: Send>(
             .unwrap_or_else(PoisonError::into_inner)
             .push(results);
     };
-    read_discovered_in_parallel(workload, discover, &consume);
+    read_discovered_in_parallel(readers, workload, overlap, discover, &consume);
     let batches = batches.into_inner().unwrap_or_else(PoisonError::into_inner);
     let mut results = Vec::with_capacity(batches.iter().map(Vec::len).sum());
     for batch in batches {
@@ -97,51 +185,54 @@ type ConsumeFiles<'a> = dyn Fn(&mut dyn Iterator<Item = DiscoveredFile>) + Sync 
 
 #[inline(never)]
 fn read_discovered_in_parallel(
+    mut readers: ReadWorkers,
     workload: ReadWorkload,
+    overlap: Option<&ReadOverlap>,
     discover: &mut DiscoverFiles<'_>,
     consume: &ConsumeFiles<'_>,
 ) {
-    let parallelism = thread::available_parallelism().map_or(1, usize::from);
-    let (workers, capacity) = match workload {
-        ReadWorkload::PlainPaths => (parallelism, PLAIN_PATH_BACKLOG),
-        ReadWorkload::GroupedFiles => {
-            let workers = grouped_workers(parallelism);
-            (workers, workers)
-        }
-    };
-    let queue = &WorkQueue::new(capacity, workers);
+    let workers = readers.count();
+    let queue = &WorkQueue::new(workload, workers);
+    let mut compressed = 0;
     thread::scope(|scope| {
         let _producer = QueueLifetime {
             queue,
             producer: true,
         };
-        let mut started = 0;
         index_discovered(discover, &mut |file| {
-            if started < workers {
-                spawn_scoped_worker(scope, || {
+            let hold = overlap.is_some_and(|overlap| match workload {
+                ReadWorkload::PlainPaths(_) => {
+                    overlap.holds_back(workers, workers - readers.count())
+                }
+                ReadWorkload::GroupedFiles => {
+                    // NOTE(2026-12-27): With plain files two full pools run faster. Sample one file per reader plus one queue before lifting the cap.
+                    let sample = workers.saturating_mul(2);
+                    if file.index < sample {
+                        compressed +=
+                            usize::from(file.path.extension().is_some_and(|ext| ext == "zst"));
+                        if file.index + 1 == sample && compressed < workers {
+                            overlap.release();
+                        }
+                    }
+                    false
+                }
+            });
+            if !hold && let Some(slot) = readers.take_slot() {
+                slot.spawn(scope, || {
                     let _worker = QueueLifetime {
                         queue,
                         producer: false,
                     };
                     consume(&mut std::iter::from_fn(|| queue.pop()));
                 });
-                started += 1;
             }
-            queue.push(file);
+            queue.push(file, workers - readers.count());
         });
     });
 }
 
-const GROUPED_EVERY_CORE_UP_TO: usize = 16;
-
-// NOTE(2026-11-21, #2476): Codex parsing gets faster with every core on 2-, 4- and 12-core machines, but on a 32-vCPU box it stops at about 22 parsers, and 32 parsers only add 23-29% CPU. Above 16 cores use 16 parsers, or two thirds of the cores once that is more (25 cores and up), until the contention past that point is understood.
-fn grouped_workers(parallelism: usize) -> usize {
-    parallelism
-        .min(GROUPED_EVERY_CORE_UP_TO)
-        .max(parallelism - parallelism / 3)
-}
-
 struct WorkQueue {
+    workload: ReadWorkload,
     capacity: usize,
     state: Mutex<QueueState>,
     readable: Condvar,
@@ -155,8 +246,13 @@ struct QueueState {
 }
 
 impl WorkQueue {
-    fn new(capacity: usize, workers: usize) -> Self {
+    fn new(workload: ReadWorkload, workers: usize) -> Self {
+        let capacity = match workload {
+            ReadWorkload::PlainPaths(_) => PLAIN_PATH_BACKLOG,
+            ReadWorkload::GroupedFiles => workers,
+        };
         Self {
+            workload,
             capacity,
             state: Mutex::new(QueueState {
                 pending: VecDeque::with_capacity(workers.min(capacity)),
@@ -168,7 +264,7 @@ impl WorkQueue {
         }
     }
 
-    fn push(&self, file: DiscoveredFile) {
+    fn push(&self, file: DiscoveredFile, spawned: usize) {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let mut state = self
             .writable
@@ -178,7 +274,12 @@ impl WorkQueue {
             .unwrap_or_else(PoisonError::into_inner);
         if !state.closed {
             state.pending.push_back(file);
-            let wake_reader = state.waiting_readers != 0;
+            let wake_reader = match self.workload {
+                ReadWorkload::PlainPaths(_) => {
+                    wake_path_reader(spawned, state.waiting_readers, state.pending.len())
+                }
+                ReadWorkload::GroupedFiles => state.waiting_readers != 0,
+            };
             drop(state);
             if wake_reader {
                 self.readable.notify_one();

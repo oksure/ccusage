@@ -33,10 +33,59 @@ fn reads_every_discovered_file_once() {
 }
 
 #[test]
+fn bounded_discovery_reads_each_path_once_and_respects_serial_mode() {
+    use std::{collections::HashSet, thread};
+    let files = (0..1200)
+        .map(|i| PathBuf::from(format!("{i:04}")))
+        .collect::<Vec<_>>();
+    let caller = thread::current().id();
+    for (serial, limit) in [(true, 2), (false, 0), (false, 1), (false, 2)] {
+        let results = super::read_discovered_paths_with_limit(
+            serial,
+            limit,
+            |visit| files.iter().cloned().for_each(visit),
+            |_| thread::current().id(),
+        );
+        let readers = results.iter().map(|(_, id)| *id).collect::<HashSet<_>>();
+        if serial || limit == 0 {
+            assert_eq!(readers, HashSet::from([caller]));
+        } else {
+            assert!(!readers.contains(&caller));
+            assert!(readers.len() <= limit);
+        }
+        let mut seen = results
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect::<Vec<_>>();
+        seen.sort();
+        assert_eq!(seen, files);
+    }
+}
+
+#[test]
+fn serial_discovery_runs_both_readers_on_the_calling_thread() {
+    let caller = std::thread::current().id();
+    let paths = super::read_discovered_paths(
+        true,
+        |emit| emit(PathBuf::from("usage.jsonl")),
+        |_| std::thread::current().id(),
+    );
+    assert_eq!(paths[0].1, caller);
+    let files = super::read_discovered_files(
+        true,
+        None,
+        &mut |emit| emit(0, PathBuf::from("rollout.jsonl")),
+        |_| std::thread::current().id(),
+    );
+    assert_eq!(files[0].1, caller);
+}
+
+#[test]
 fn reads_discovered_work_before_discovery_returns() {
     let (started, observed) = std::sync::mpsc::sync_channel(1);
     let results = super::read_discovered_files(
         false,
+        None,
         &mut |emit| {
             emit(7, PathBuf::from("rollout.jsonl"));
             assert_eq!(
@@ -61,4 +110,72 @@ fn parses_grouped_files_on_every_core_up_to_sixteen() {
     let workers = [1, 2, 4, 12, 16, 17, 24, 32, 48].map(super::grouped_workers);
 
     assert_eq!(workers, [1, 2, 4, 12, 16, 16, 16, 22, 32]);
+}
+
+#[test]
+fn overlap_reserves_cores_only_during_the_other_scan() {
+    let report = super::ReadOverlap::default();
+    let concurrent = super::ReadOverlap::default();
+    assert!(!report.holds_back(23, 22));
+    for (workers, limit) in [(24, 8), (32, 10), (48, 16)] {
+        assert!(!report.holds_back(workers, limit - 1));
+        assert!(report.holds_back(workers, limit));
+    }
+    let empty = super::read_discovered_files(false, Some(report.grouped()), &mut |_| {}, |_| ());
+    assert!(empty.is_empty());
+    assert!(!report.holds_back(32, 10));
+    assert!(concurrent.holds_back(32, 10));
+}
+
+#[test]
+fn failed_setup_releases_the_other_pool_before_discovery() {
+    let report = super::ReadOverlap::default();
+    let load = |guard| -> std::io::Result<()> {
+        let _: () = Err(std::io::Error::other("missing source"))?;
+        super::read_discovered_files(false, Some(guard), &mut |_| {}, |_| ());
+        Ok(())
+    };
+    assert!(load(report.grouped()).is_err());
+    assert!(!report.holds_back(32, 10));
+}
+
+#[test]
+fn a_grouped_reader_panic_releases_the_other_pool() {
+    let overlap = super::ReadOverlap::default();
+    let result = std::panic::catch_unwind(|| {
+        super::read_discovered_files(
+            false,
+            Some(overlap.grouped()),
+            &mut |visit| visit(0, PathBuf::from("rollout.jsonl.zst")),
+            |_| panic!("reader failed"),
+        )
+    });
+    assert!(result.is_err());
+    assert!(!overlap.holds_back(32, 10));
+}
+
+#[test]
+fn mostly_plain_rollouts_release_the_other_pool_during_discovery() {
+    for count in [0, 2, 3, 6] {
+        let overlap = super::ReadOverlap::default();
+        super::read_discovered_in_parallel(
+            super::plan_reads(false, 3, None).unwrap(),
+            super::ReadWorkload::GroupedFiles,
+            Some(&overlap),
+            &mut |visit| {
+                for index in 0..7 {
+                    let name = if index < count {
+                        "a.jsonl.zst"
+                    } else {
+                        "a.jsonl"
+                    };
+                    visit(0, PathBuf::from(name));
+                    assert_eq!(overlap.holds_back(32, 10), index < 5 || count >= 3);
+                }
+            },
+            &|files| {
+                files.for_each(drop);
+            },
+        );
+    }
 }

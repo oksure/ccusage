@@ -19,12 +19,13 @@ mod links;
 
 pub(super) use links::{parse_block_links, parse_line_links};
 
-#[derive(Debug)]
-pub(super) struct ClaudeEntry {
+#[derive(Debug, PartialEq)]
+pub(super) struct ClaudeEntry<P = Arc<str>> {
+    pub(super) repeats: u8,
     pub(super) key: DedupKey,
     pub(super) is_sidechain: bool,
     pub(super) date: IsoDate,
-    pub(super) project: Arc<str>,
+    pub(super) project: P,
     pub(super) usage: TokenUsageRaw,
     pub(super) cost: f64,
     pub(super) model: Option<Arc<str>>,
@@ -35,7 +36,26 @@ pub(super) struct ClaudeEntry {
 
 const _: () = assert!(size_of::<ClaudeEntry>() == 192);
 
-#[derive(Clone, Copy, Debug)]
+impl<P: PartialEq> ClaudeEntry<P> {
+    pub(super) fn append_to(mut self, entries: &mut Vec<Self>) {
+        if let Some(last) = entries.last_mut()
+            && last.repeats < u8::MAX
+            && !self.is_sidechain
+            && self.key.request.id().is_some()
+            && self.key.message_id.is_some()
+        {
+            self.repeats = last.repeats;
+            if *last == self {
+                last.repeats += 1;
+                return;
+            }
+            self.repeats = 0;
+        }
+        entries.push(self);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RecordedCost {
     Absent,
     Unbilled,
@@ -59,7 +79,11 @@ impl RecordedCost {
     }
 }
 
-impl DedupEntry for ClaudeEntry {
+impl<P> DedupEntry for ClaudeEntry<P> {
+    fn occurrences(&self) -> usize {
+        usize::from(self.repeats) + 1
+    }
+
     fn timestamp(&self) -> TimestampMs {
         self.key.timestamp
     }
@@ -86,6 +110,10 @@ impl DedupEntry for ClaudeEntry {
 
     fn usage(&self) -> &TokenUsageRaw {
         &self.usage
+    }
+
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref()
     }
 
     fn records_cost(&self) -> bool {
@@ -275,7 +303,7 @@ impl RawUsageMessage {
 pub(crate) fn parse_usage_line<'a>(
     line: &'a JsonText<'a>,
 ) -> std::result::Result<(ClaudeUsageRecord<'a>, AdvisorLookup), Rejection> {
-    match deserialize_borrowed_usage_line::<RawUsageRecord<'a>>(line) {
+    let (entry, lookup) = match deserialize_borrowed_usage_line::<RawUsageRecord<'a>>(line) {
         Ok(raw) => {
             let entry = raw.decode()?;
             let lookup = AdvisorLookup::for_line(&entry.message.usage);
@@ -287,7 +315,11 @@ pub(crate) fn parse_usage_line<'a>(
                 let lookup = AdvisorLookup::for_progress(&entry.message.usage);
                 (entry, lookup)
             }),
+    }?;
+    if entry.message.usage.invalid_raw {
+        deserialize_borrowed_usage_line::<serde::de::IgnoredAny>(line)?;
     }
+    Ok((entry, lookup))
 }
 
 // NOTE(2026-05-19, #977): Claude Code also writes assistant usage under `data.message.message` in AgentProgress records. Read that envelope for subagent usage.

@@ -1,54 +1,63 @@
 use ccusage_adapter_common::{
     UnitError,
-    jsonl::{Interruption, ReadFailure, ReadPolicy},
+    jsonl::{Encoding, Interruption, ReadFailure, ReadPolicy, ReadSource, jsonl_encoding},
 };
 use ccusage_core::SkipKind;
 use std::{
     io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 pub(super) const READ_BUFFER_SIZE: usize = 128 * 1024;
 // NOTE(2026-11-16, #2102): Codex embeds `base_instructions` in the first `session_meta` line. A 64 KiB probe fits the observed first lines of up to 49.4 KB without growing.
 pub(super) const PROBE_BUFFER_SIZE: usize = 64 * 1024;
 
-pub(super) fn is_rollout_file(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "jsonl") || is_compressed_rollout(path)
+#[derive(PartialEq, Eq)]
+pub(crate) struct RolloutVersion {
+    len: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(not(unix))]
+    created: Option<SystemTime>,
+}
+impl RolloutVersion {
+    pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        Ok(Self {
+            len: metadata.len(),
+            modified: metadata.modified()?,
+            #[cfg(unix)]
+            identity: (metadata.dev(), metadata.ino()),
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(not(unix))]
+            created: metadata.created().ok(),
+        })
+    }
 }
 
-fn is_compressed_rollout(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "zst")
-        && path.file_stem().is_some_and(|stem| {
-            Path::new(stem)
-                .extension()
-                .is_some_and(|ext| ext == "jsonl")
-        })
+pub(super) fn is_rollout_file(path: &Path) -> bool {
+    jsonl_encoding(path).is_some()
 }
 
 pub(super) fn uncompressed_rollout_path(path: &Path) -> PathBuf {
-    if is_compressed_rollout(path) {
+    if jsonl_encoding(path) == Some(Encoding::Zstd) {
         path.with_extension("")
     } else {
         path.to_path_buf()
     }
 }
 
-fn other_encoding_path(path: &Path) -> PathBuf {
-    if is_compressed_rollout(path) {
-        path.with_extension("")
-    } else {
-        let mut compressed = path.as_os_str().to_owned();
-        compressed.push(".zst");
-        PathBuf::from(compressed)
-    }
-}
-
-pub(super) fn rollout_policy(path: &Path, capacity: usize, keep_records: bool) -> ReadPolicy {
+pub(super) fn rollout_policy(capacity: usize, keep_records: bool) -> ReadPolicy {
     ReadPolicy {
         capacity,
-        compressed: is_compressed_rollout(path),
         // NOTE(2026-10-14, #1890): Codex can compress or restore a rollout after discovery. The other encoding can still hold the same rollout.
-        retry_missing: Some(other_encoding_path),
+        source: ReadSource::MigratingJsonl,
         open_failure: Some("rollout open failed"),
         interrupted: if keep_records {
             keep_interruption

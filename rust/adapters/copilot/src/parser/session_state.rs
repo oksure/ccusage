@@ -388,7 +388,7 @@ fn usage_record(
     });
     let call_ids = CallIds {
         response_id: record.api_call_id,
-        service_request_id: record.service_request_id,
+        service_request_id: record.service_request_id.map(super::RequestId::Direct),
     };
     Some(UsageRecordCall {
         timestamp,
@@ -473,9 +473,9 @@ fn session_state_dedup_key(
 }
 
 fn uncached_session_input_tokens(usage: &CopilotSessionUsage) -> u64 {
-    usage.input_tokens.saturating_sub(
-        usage
-            .cache_read_tokens
-            .saturating_add(usage.cache_write_tokens),
+    ccusage_core::input::non_cached_input_tokens(
+        usage.input_tokens,
+        usage.cache_read_tokens,
+        usage.cache_write_tokens,
     )
 }

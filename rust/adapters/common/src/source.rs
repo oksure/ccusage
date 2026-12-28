@@ -3,7 +3,7 @@ use std::{path::Path, sync::OnceLock};
 use serde_json::Value;
 
 use ccusage_core::{
-    Diagnostics, LoadedEntry, MILLIS_PER_DAY, PricingMap, ReportWindow, Result, UsageSummary,
+    Diagnostics, LoadedEntry, PricingMap, ReportWindow, Result, UsageSummary,
     cli::{AgentCommandArgs, AgentReportKind, CodexSpeed, SharedArgs, SourceArgs},
     summary_period,
 };
@@ -176,6 +176,7 @@ pub struct SourceOptions<'a> {
     pub pi_agent_dir: Option<&'a str>,
     pub open_claw_path: Option<&'a str>,
     pub codex_speed: CodexSpeed,
+    pub read_overlap: Option<&'a crate::ReadOverlap>,
 }
 
 impl<'a> SourceOptions<'a> {
@@ -186,6 +187,7 @@ impl<'a> SourceOptions<'a> {
             pi_agent_dir: args.options.pi_agent_dir.as_deref(),
             open_claw_path: args.options.open_claw_path.as_deref(),
             codex_speed: args.options.codex_speed,
+            read_overlap: None,
         }
     }
 
@@ -196,6 +198,7 @@ impl<'a> SourceOptions<'a> {
             pi_agent_dir: source.options.pi_agent_dir.as_deref(),
             open_claw_path: source.options.open_claw_path.as_deref(),
             codex_speed: source.options.codex_speed,
+            read_overlap: None,
         })
     }
 }
@@ -296,11 +299,7 @@ pub struct LoadContext<'a> {
 impl LoadContext<'_> {
     // NOTE(2026-11-23, #2531): A log records only timestamps at or before its last change, so one last changed more than a day before a past `--since` holds no usage in the window, the day being a reserve for clocks that disagree. Sources with a log per session skip reading it unless their report keeps whole sessions, and a skipped log still detects the source.
     pub fn stale_files(&self) -> impl Fn(&Path) -> bool + Sync {
-        let (since, _) = self.window.bounds_ms();
-        let now = self.shared.clock.now().as_millisecond();
-        let cutoff = since
-            .filter(|since| *since <= now)
-            .map(|since| since.saturating_sub(MILLIS_PER_DAY));
+        let cutoff = self.window.prune_before(self.shared.clock.now().into());
         let diagnostics = self.diagnostics;
         move |file: &Path| {
             let stale = cutoff.is_some_and(|cutoff| changed_before(file, cutoff));

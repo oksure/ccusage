@@ -60,7 +60,10 @@ pub fn price_entry_for_provider<'a>(
     provider: Option<&str>,
     pricing: PriceTable<'_>,
 ) -> EntryPrice<'a> {
-    match billing_route(provider) {
+    match pricing
+        .map_for_entry(entry.stored_cost)
+        .and_then(|_| billing_route(provider))
+    {
         Some(route) => price_entry_on_route(entry, route, pricing),
         None => price_entry(entry, pricing),
     }
@@ -243,6 +246,21 @@ mod tests {
             billing_route(Some("XAI")),
             Some(BillingRoute::Direct("xai"))
         );
+        assert_eq!(
+            billing_route(Some("openai")),
+            Some(BillingRoute::Direct("openai"))
+        );
+        assert_eq!(
+            billing_route(Some("OpenAI")),
+            Some(BillingRoute::Direct("openai"))
+        );
+        for provider in ["openai-codex", "openai_codex", "OpenAI-Codex"] {
+            assert_eq!(
+                billing_route(Some(provider)),
+                Some(BillingRoute::Direct("openai")),
+                "{provider}"
+            );
+        }
     }
 
     #[test]
@@ -253,7 +271,6 @@ mod tests {
             "github-copilot",
             "fireworks_ai",
             "alibaba",
-            "openai",
         ] {
             assert_eq!(
                 billing_route(Some(provider)),

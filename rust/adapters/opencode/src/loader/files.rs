@@ -1,7 +1,7 @@
 use ccusage_adapter_common::{
-    dir_entries, read_units_flat,
+    dir_entries,
     source::UsageLoadContext,
-    units::{UnitError, read_filtered_json},
+    units::{DocumentReader, UnitError, read_documents},
 };
 use ccusage_core::cost::PriceTable;
 use ccusage_core::{Diagnostics, SkipKind};
@@ -14,7 +14,6 @@ use super::{
 use crate::{
     LoadedEntry,
     cli::{AgentReportKind, CostMode, SharedArgs},
-    collect_files_with_extension,
     parser::{MissingTimestamp, OpenCodeMessage, message_value_to_entry},
 };
 
@@ -29,7 +28,16 @@ pub(super) fn load_directories(
     let tz = context.window().timezone();
     let window = DateWindow::from_shared(shared, tz);
     let mut collector = EntryCollector::default();
-    for directory in directories {
+    let message_dirs = directories
+        .iter()
+        .map(|dir| dir.join("storage/message"))
+        .collect::<Vec<_>>();
+    let groups = ccusage_adapter_common::collect_files_by_root(
+        &message_dirs,
+        &|_, path| path.extension().is_some_and(|ext| ext == "json"),
+        diagnostics,
+    );
+    for (directory, mut files) in directories.iter().zip(groups) {
         if let Some(db_path) = db_path(directory, diagnostics) {
             load_entries_from_database(
                 &DatabaseLoadContext {
@@ -46,10 +54,6 @@ pub(super) fn load_directories(
             );
         }
 
-        let messages_dir = directory.join("storage").join("message");
-        let mut files = Vec::new();
-        collect_files_with_extension(&messages_dir, "json", &mut files, diagnostics);
-
         // NOTE(2026-06-15, #1332): Legacy OpenCode stores messages as storage/message/<sessionID>/<messageID>.json. A claimed file stem lets the loader skip reading the duplicate.
         files.retain(|file| {
             file.file_stem()
@@ -57,8 +61,8 @@ pub(super) fn load_directories(
                 .is_none_or(|stem| !collector.has_claimed(stem))
         });
 
-        let loaded = read_units_flat(&files, shared.single_thread, diagnostics, |file| {
-            read_message_file(file, tz, shared.mode, context.table(), window)
+        let loaded = read_documents(&files, shared.single_thread, diagnostics, |reader, file| {
+            read_message_file(reader, file, tz, shared.mode, context.table(), window)
         });
         for entry in loaded {
             collector.push_message((entry, None));
@@ -96,14 +100,15 @@ fn is_channel_db_name(name: &str) -> bool {
 }
 
 fn read_message_file(
+    reader: &mut DocumentReader,
     path: &Path,
     tz: &JiffTimeZone,
     mode: CostMode,
     pricing: PriceTable<'_>,
     window: DateWindow,
 ) -> std::result::Result<Option<LoadedEntry>, UnitError> {
-    let value =
-        read_filtered_json::<OpenCodeMessage>(path, |content| window.admits_payload(content))?;
+    let value = reader
+        .read_filtered_json::<OpenCodeMessage>(path, |content| window.admits_payload(content))?;
     let Some(value) = value else {
         return Ok(None);
     };

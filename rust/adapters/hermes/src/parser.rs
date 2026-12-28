@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use ccusage_adapter_common::{
     billing::{host_provider, price_entry_for_provider},
-    sqlite::{read_count, read_f64},
+    sqlite::{read_count, read_f64, read_optional_count},
 };
 use ccusage_core::SkipKind;
 use jiff::tz::TimeZone as JiffTimeZone;
@@ -24,7 +24,7 @@ pub(super) struct HermesEntry {
     model: String,
     provider: String,
     usage: TokenUsageRaw,
-    message_count: u64,
+    message_count: Option<u64>,
     cost_usd: Option<f64>,
 }
 
@@ -54,7 +54,7 @@ pub(super) fn read_session_row(
     statement: &sqlite::Statement<'_>,
 ) -> Result<Option<HermesEntry>, SessionRowError> {
     let provider_raw = statement.read::<String, _>(2).ok();
-    let message_count = read_count(statement, 4);
+    let message_count = read_optional_count(statement, 4);
     let input_tokens = read_count(statement, 5);
     let output_tokens = read_count(statement, 6);
     let cache_read_tokens = read_count(statement, 7);
@@ -173,7 +173,7 @@ pub(super) fn to_loaded_entry(
         cost,
         credits: None,
         extra_total_tokens: 0,
-        message_count: Some(entry.message_count),
+        message_count: entry.message_count,
         model: Some(entry.model),
         usage_limit_reset_time: None,
         missing_pricing_model,
@@ -242,7 +242,7 @@ mod tests {
                 input_tokens: 100,
                 ..TokenUsageRaw::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
         let mut pricing = ccusage_core::PricingMap::default();
@@ -282,7 +282,7 @@ mod tests {
                         output_tokens: 50,
                         ..TokenUsageRaw::default()
                     },
-                    message_count: 1,
+                    message_count: Some(1),
                     cost_usd: stored,
                 };
                 let loaded = to_loaded_entry(
@@ -301,6 +301,42 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn message_count_keeps_only_exact_non_negative_integers() {
+        let fixture = ccusage_test_support::Fixture::new();
+        let connection = sqlite::open(fixture.path("rows.db")).unwrap();
+
+        for (raw_count, expected) in [
+            ("NULL", None),
+            ("0", Some(0)),
+            ("-1", None),
+            ("-0.5", None),
+            ("0.5", None),
+            ("1.2", None),
+            ("1e999", None),
+            ("'broken'", None),
+            ("'2.3'", None),
+            ("CAST('1' AS BLOB)", None),
+            ("0.0", Some(0)),
+            ("42.0", Some(42)),
+            ("'42'", Some(42)),
+            ("42", Some(42)),
+            ("9007199254740993", Some(9_007_199_254_740_993)),
+            ("9223372036854775807", Some(i64::MAX as u64)),
+        ] {
+            let mut statement = connection
+                .prepare(format!(
+                    "SELECT 's', 'gpt-5', 'openai', 1767312000, {raw_count}, 1, 0, 0, 0, 0, NULL, NULL"
+                ))
+                .unwrap();
+            assert_eq!(statement.next().unwrap(), sqlite::State::Row);
+
+            let entry = read_session_row(&statement).unwrap().unwrap();
+
+            assert_eq!(entry.message_count, expected, "{raw_count}");
+        }
+    }
 
     #[test]
     fn a_session_total_is_priced_at_the_base_tier_not_the_long_context_tier() {
@@ -417,7 +453,7 @@ mod tests {
                     speed: None,
                     cache_creation: None,
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
 
@@ -447,7 +483,7 @@ mod tests {
                 speed: None,
                 cache_creation: None,
             },
-            message_count: 72,
+            message_count: Some(72),
             cost_usd: Some(0.0),
         };
 
@@ -476,7 +512,7 @@ mod tests {
                 speed: None,
                 cache_creation: None,
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: Some(0.42),
         };
 
@@ -494,7 +530,7 @@ mod tests {
             model: "gpt-5.5".to_string(),
             provider: "openai".to_string(),
             usage: TokenUsageRaw::default(),
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
 
@@ -545,7 +581,7 @@ mod tests {
                 input_tokens: 1_000_000,
                 ..TokenUsageRaw::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
 
@@ -578,7 +614,7 @@ mod tests {
                 input_tokens: 1_000_000,
                 ..TokenUsageRaw::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
 
@@ -633,7 +669,7 @@ mod tests {
                 input_tokens: 1_000_000,
                 ..TokenUsageRaw::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
 
@@ -694,7 +730,7 @@ mod pricing_identity_tests {
                     output_tokens: 1_000,
                     ..TokenUsageRaw::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
 
@@ -719,7 +755,7 @@ mod pricing_identity_tests {
                     input_tokens: 1_000_000,
                     ..TokenUsageRaw::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
             let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -756,7 +792,7 @@ mod pricing_identity_tests {
                     input_tokens: 1_000_000,
                     ..TokenUsageRaw::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
             let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -784,7 +820,7 @@ mod pricing_identity_tests {
                     output_tokens: 1_000,
                     ..TokenUsageRaw::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
             let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -827,7 +863,7 @@ mod pricing_identity_tests {
                     output_tokens: 1_000,
                     ..Default::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
             assert_eq!(
@@ -862,7 +898,7 @@ mod pricing_identity_tests {
                 output_tokens: 1_000,
                 ..Default::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
         let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -899,7 +935,7 @@ mod pricing_identity_tests {
                 output_tokens: 1_000,
                 ..Default::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
         let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -929,7 +965,7 @@ mod pricing_identity_tests {
                 output_tokens: 150_000,
                 ..Default::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
         let (cost, missing, _) = price_hermes(&entry, PriceTable::Calculate(&pricing));
@@ -954,7 +990,7 @@ mod pricing_identity_tests {
                 output_tokens: 1000,
                 ..Default::default()
             },
-            message_count: 1,
+            message_count: Some(1),
             cost_usd: None,
         };
         assert_eq!(
@@ -1049,7 +1085,7 @@ mod pricing_identity_tests {
                     output_tokens: 1_000,
                     ..Default::default()
                 },
-                message_count: 1,
+                message_count: Some(1),
                 cost_usd: None,
             };
             let (cost, missing, is_estimate) = price_hermes(&entry, PriceTable::Calculate(map));

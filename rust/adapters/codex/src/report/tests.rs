@@ -1,5 +1,6 @@
 use super::*;
 use crate::CodexServiceTier;
+use serde_json::json;
 
 #[test]
 fn report_totals_list_unpriced_codex_models_only_when_present() {
@@ -170,6 +171,8 @@ fn display_mode_ignores_even_supplied_pricing_and_omits_price_metadata() {
 fn non_cached_input_tokens_excludes_cache_reads_and_creation() {
     assert_eq!(non_cached_input_tokens(100, 60, 30), 10);
     assert_eq!(non_cached_input_tokens(100, 90, 20), 0);
+    assert_eq!(non_cached_input_tokens(u64::MAX, u64::MAX, 1), 0);
+    assert_eq!(non_cached_input_tokens(u64::MAX, u64::MAX - 2, 1), 1);
 }
 
 #[test]

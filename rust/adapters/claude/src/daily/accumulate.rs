@@ -9,7 +9,7 @@ use crate::{
 use super::{ClaudeEntry, billing::History};
 
 pub(super) fn summarize_daily_entries(
-    deduped: &[ClaudeEntry],
+    deduped: &[&ClaudeEntry],
     copies: &[(usize, Arc<str>)],
     mode: CostMode,
     group_by_project: bool,
@@ -19,11 +19,11 @@ pub(super) fn summarize_daily_entries(
     let includes = |day| window.is_none_or(|window| window.contains_entry_date(day));
     if group_by_project {
         let mut groups = BTreeMap::<(DayLabel, Arc<str>), DailyAccumulator>::new();
-        for (index, entry) in deduped.iter().enumerate() {
+        for (index, &entry) in deduped.iter().enumerate() {
             groups
                 .entry((entry.date.into(), Arc::clone(&entry.project)))
                 .or_default()
-                .add_entry(index, entry, billing.as_ref());
+                .add_billed_entry(entry, billing.as_ref().map(|history| (index, history)));
         }
         return groups
             .into_iter()
@@ -38,11 +38,11 @@ pub(super) fn summarize_daily_entries(
     }
 
     let mut groups = BTreeMap::<DayLabel, DailyAccumulator>::new();
-    for (index, entry) in deduped.iter().enumerate() {
+    for (index, &entry) in deduped.iter().enumerate() {
         groups
             .entry(entry.date.into())
             .or_default()
-            .add_entry(index, entry, billing.as_ref());
+            .add_billed_entry(entry, billing.as_ref().map(|history| (index, history)));
     }
     groups
         .into_iter()
@@ -56,7 +56,7 @@ pub(super) fn summarize_daily_entries(
 }
 
 #[derive(Default)]
-struct DailyAccumulator {
+pub(super) struct DailyAccumulator {
     counts: TokenCounts,
     cost: f64,
     models: Vec<String>,
@@ -65,13 +65,19 @@ struct DailyAccumulator {
 }
 
 impl DailyAccumulator {
-    fn add_entry(&mut self, position: usize, entry: &ClaudeEntry, billing: Option<&History>) {
+    pub(super) fn add_entry<P>(&mut self, entry: &ClaudeEntry<P>) {
+        self.add_billed_entry(entry, None);
+    }
+
+    fn add_billed_entry<P>(&mut self, entry: &ClaudeEntry<P>, billing: Option<(usize, &History)>) {
         self.counts.add_usage(entry.usage);
         self.cost += entry.cost;
         if let Some(model) = &entry.model {
             let model = crate::model_aliases::resolve_model_name(model);
             let model = match billing {
-                Some(history) => std::borrow::Cow::Owned(history.key(position, entry, &model)),
+                Some((position, history)) => {
+                    std::borrow::Cow::Owned(history.key(position, entry, &model))
+                }
                 None => model,
             };
             let index = if let Some(index) = self.breakdown_indexes.get(model.as_ref()) {
@@ -98,7 +104,7 @@ impl DailyAccumulator {
         }
     }
 
-    fn into_summary(mut self) -> UsageSummary {
+    pub(super) fn into_summary(mut self) -> UsageSummary {
         ModelBreakdown::sort_by_cost_desc(&mut self.breakdowns);
         UsageSummary {
             date: None,

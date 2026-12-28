@@ -1,6 +1,6 @@
 # Environment Variables
 
-ccusage reads environment variables for where each data source stores its logs, for log verbosity, and for terminal colors. Report options such as the timezone or offline mode have no environment variable; set them with [command-line options](/guide/cli-options) or a [configuration file](/guide/config-files).
+ccusage reads environment variables for where each data source stores its logs, for log verbosity, for the certificates trusted by online pricing, and for terminal colors. Report options such as the timezone or offline mode have no environment variable; set them with [command-line options](/guide/cli-options) or a [configuration file](/guide/config-files).
 
 ## Agent Data Directories
 
@@ -75,6 +75,19 @@ For directory variables, a blank override falls back to the default locations, a
 
 Specifies where ccusage should look for Claude Code data. See [Claude Code](/guide/claude/) for default paths, multiple-directory behavior, and Claude-specific examples.
 
+## CCUSAGE_INDEX_DIR
+
+On Unix, set this variable to an existing, private directory to speed up repeated [Codex reports](/guide/codex/) over compressed `.jsonl.zst` files. The index is off by default. Use an absolute path without symbolic links or `..` components. You must own the directory and only your account may write to it.
+
+```sh
+mkdir -m 700 "$HOME/.ccusage-index"
+CCUSAGE_INDEX_DIR="$HOME/.ccusage-index" ccusage codex daily --offline
+```
+
+The first report builds the index and can take longer. Each subsequent report reads the compressed bytes again to check for changes. When both the file identity and the content match, ccusage reuses parsed usage records and recalculates pricing and session ownership. Plain JSONL files and statusline requests bypass the index. Unsupported platforms, unavailable directories and unusable entries fall back to normal processing.
+
+The `ccusage-file-cache-v1` subdirectory contains unencrypted usage data, including token counts, models, timestamps, session and response identifiers, and relationships between sessions. It excludes conversation text. Keep the directory private. Each source can be up to 1 GiB and each stored payload up to 8 MiB. There is no total size limit or automatic expiry. Removing a log removes it from future reports, but its index entry can remain on disk. To clear the index, delete this subdirectory while ccusage is idle.
+
 ## Telemetry
 
 `CCUSAGE_TELEMETRY_DISABLED`, `DO_NOT_TRACK`, and `CI` disable the anonymous daily usage ping when their value is non-empty and is neither `0` nor `false`. The comparison ignores surrounding whitespace, and `false` is case-insensitive. `CCUSAGE_TELEMETRY_DEBUG=1` prints the payload instead of sending it. See [Telemetry](/guide/telemetry) for exactly what is sent.
@@ -101,6 +114,18 @@ LOG_LEVEL=0 ccusage monthly --json | python analyze.py
 # See pricing refresh details while troubleshooting
 LOG_LEVEL=4 ccusage daily --debug
 ```
+
+## SSL_CERT_FILE
+
+Online pricing fetches trust the operating system's certificate store by default, so a TLS-inspecting proxy whose CA is installed there (Zscaler, Cloudflare WARP, Netskope) needs no extra setup. When the system has no CA certificates, as in some minimal Linux containers, ccusage trusts its embedded Mozilla roots instead. Set `SSL_CERT_FILE` to a PEM bundle to trust only the certificates in that file, for example a bundle that contains your proxy's CA:
+
+```bash
+SSL_CERT_FILE=/path/to/corporate-ca-bundle.pem ccusage daily
+```
+
+If the file is missing or contains no usable certificates, the online refresh fails and ccusage uses its [embedded pricing](/guide/cost-modes#missing-prices). A missing-price warning names the failure, and `LOG_LEVEL=4` logs it. Only pricing fetches read `SSL_CERT_FILE`; an empty value fails the online refresh, so unset the variable to use the default trust policy.
+
+The pricing client connects only with TLS 1.3 and X25519 key exchange, and accepts only RSA or ECDSA handshake signatures (Ed25519 is not accepted). Certificate chains verified with rustls-webpki—on Linux, in the embedded-roots fallback, and whenever `SSL_CERT_FILE` supplies the roots—must also use RSA or ECDSA signatures; macOS and Windows verify chains with the OS verifier when they use the OS trust store. A trusted CA is not enough for a TLS-inspecting proxy that offers only TLS 1.2 or other key-exchange groups: pricing fetches through it still fail.
 
 ## Additional Environment Variables
 
@@ -172,7 +197,7 @@ The data directory variables replace a source's default locations, except `ORCA_
 To see which environment variables are set:
 
 ```bash
-env | grep -E "CLAUDE|CODEX|OPENCODE|AMP|DROID|CODEBUFF|CLINE|HERMES|PI_AGENT|GOOSE|OPENCLAW|KILO|KIMI|QWEN|COPILOT|GEMINI|ANTIGRAVITY|ORCA_USER_DATA_PATH|T3CODE_HOME|GROK|ZCODE|DSH|LOG_LEVEL"
+env | grep -E "CLAUDE|CODEX|OPENCODE|AMP|DROID|CODEBUFF|CLINE|HERMES|PI_AGENT|GOOSE|OPENCLAW|KILO|KIMI|QWEN|COPILOT|GEMINI|ANTIGRAVITY|ORCA_USER_DATA_PATH|T3CODE_HOME|GROK|ZCODE|DSH|CCUSAGE_INDEX_DIR|LOG_LEVEL"
 ```
 
 ## Related Documentation

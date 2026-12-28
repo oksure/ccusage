@@ -116,7 +116,7 @@ impl History {
     }
 
     /// Whether the cost was read from the transcript or worked out from a price list.
-    fn basis(&self, entry: &super::ClaudeEntry) -> &'static str {
+    fn basis<P>(&self, entry: &super::ClaudeEntry<P>) -> &'static str {
         let recorded = match entry.recorded_cost {
             RecordedCost::Billed(_) => true,
             RecordedCost::Unbilled => self.displays,
@@ -130,7 +130,12 @@ impl History {
         }
     }
 
-    pub(super) fn key(&self, position: usize, entry: &super::ClaudeEntry, model: &str) -> String {
+    pub(super) fn key<P>(
+        &self,
+        position: usize,
+        entry: &super::ClaudeEntry<P>,
+        model: &str,
+    ) -> String {
         let provider = self.provider(
             position,
             &entry.key.session_id,

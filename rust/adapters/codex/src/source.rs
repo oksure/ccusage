@@ -1,6 +1,7 @@
 use ccusage_core::Diagnostics;
 
 use ccusage_adapter_common::{
+    GroupedRead, ReadOverlap,
     rows::{RowUsage, SessionMetadata, SourceRow},
     source::{LoadRequest, LoadedRows, UsageSource},
 };
@@ -8,9 +9,10 @@ use ccusage_core::{ModelBreakdown, PricingMap, Result, cli::CostMode, progress::
 
 use crate::{
     CodexGroup,
+    input::non_cached_input_tokens,
     report::{
         calculate_codex_model_cost, calculate_group_cost, codex_model_estimated,
-        codex_model_missing_pricing, non_cached_input_tokens, recorded_tier_breakdowns,
+        codex_model_missing_pricing, recorded_tier_breakdowns,
     },
     resolve_codex_speed,
 };
@@ -29,14 +31,15 @@ impl UsageSource for Codex {
     }
 
     fn load_rows(&self, request: &LoadRequest<'_>) -> Result<LoadedRows> {
-        let load = || load_rows(request);
+        let grouped = request.options.read_overlap.map(ReadOverlap::grouped);
+        let load = || load_rows(request, grouped);
         request
             .progress
             .run(UsageLoadAgent("Codex"), request.shared.json, load)
     }
 }
 
-fn load_rows(request: &LoadRequest<'_>) -> Result<LoadedRows> {
+fn load_rows(request: &LoadRequest<'_>, grouped: Option<GroupedRead<'_>>) -> Result<LoadedRows> {
     let shared = request.shared;
     let diagnostics = Diagnostics::new("codex");
     let report_pricing = request.pricing_or_load();
@@ -44,13 +47,14 @@ fn load_rows(request: &LoadRequest<'_>) -> Result<LoadedRows> {
     let pricing = report_pricing.get();
     let speed = resolve_codex_speed(request.options.codex_speed);
 
-    let (groups, detected) = crate::aggregate::load_groups_from_sources_with_diagnostics(
+    let (groups, detected) = crate::aggregate::load_groups_with_overlap(
         &sources,
         shared,
         request.kind.report_kind(),
         ccusage_core::cli::WeekDay::Monday,
         pricing,
         &diagnostics,
+        grouped,
     )?;
     let rows = groups
         .iter()

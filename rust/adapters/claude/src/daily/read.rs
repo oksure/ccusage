@@ -50,6 +50,19 @@ pub(crate) fn has_usage(path: &Path, projects_root: Option<&Path>) -> bool {
     .is_ok_and(|found| found.is_some())
 }
 
+pub(crate) fn usage_reaches(
+    line: &[u8],
+    reaches: impl FnOnce(i64) -> bool,
+    path_session: &dyn Fn() -> String,
+) -> Option<bool> {
+    let json = JsonText::new(line);
+    let entry = admit(&json).ok()?;
+    if entry.record.is_fork_copy(&path_session()) {
+        return Some(false);
+    }
+    Some(reaches(entry.timestamp.as_millis()))
+}
+
 pub(super) enum Refusal {
     NotUsage,
     Rejected(Rejection),
@@ -105,14 +118,15 @@ pub(super) fn read_daily_usage_file_with_diagnostics(
     diagnostics: &Diagnostics,
 ) -> Vec<ClaudeEntry> {
     let mut models = DisplayModels::default();
-    read_usage_file(
+    read_usage_batch(
         path,
         projects_root,
         tz,
         pricing,
         diagnostics,
-        |parsed, _| parsed.into_daily(&mut models),
+        |entries, parsed, _| parsed.into_daily(&mut models).append_to(entries),
     )
+    .0
 }
 
 struct FilePricing<'a> {
@@ -164,6 +178,28 @@ pub(crate) fn read_usage_file<E>(
     diagnostics: &Diagnostics,
     mut build: impl FnMut(ParsedUsage<'_>, &[u8]) -> E,
 ) -> Vec<E> {
+    read_usage_batch(
+        path,
+        projects_root,
+        tz,
+        pricing,
+        diagnostics,
+        |entries, parsed, line| {
+            entries.push(build(parsed, line));
+        },
+    )
+    .0
+}
+
+pub(super) fn read_usage_batch<E>(
+    path: &Path,
+    projects_root: Option<&Path>,
+    tz: &JiffTimeZone,
+    pricing: PriceTable<'_>,
+    diagnostics: &Diagnostics,
+    mut emit: impl FnMut(&mut Vec<E>, ParsedUsage<'_>, &[u8]),
+) -> (Vec<E>, Option<std::fs::Metadata>) {
+    let _span = ccusage_core::profiler::span("claude.read_file");
     let project: Arc<str> = Arc::from(extract_project(path, projects_root));
     let mut file_pricing = FilePricing {
         table: pricing,
@@ -232,17 +268,83 @@ pub(crate) fn read_usage_file<E>(
                     }
                 })
                 .collect::<Vec<_>>();
-            entries.push(build(parent, line));
-            entries.extend(advisors.into_iter().map(|advisor| build(advisor, line)));
+            emit(entries, parent, line);
+            for advisor in advisors {
+                emit(entries, advisor, line);
+            }
         },
     )
 }
 
-pub(crate) struct ClaimEntry {
-    key: DedupKey,
-    usage: TokenUsageRaw,
+pub(crate) struct UsageRecord<T> {
+    pub(crate) key: DedupKey,
+    pub(crate) usage: TokenUsageRaw,
     is_sidechain: bool,
     records_cost: bool,
+    pub(crate) in_session: bool,
+    pub(crate) model: Option<Arc<str>>,
+    pub(crate) details: T,
+}
+
+pub(crate) type ClaimEntry = UsageRecord<()>;
+
+pub(crate) struct BlockDetails {
+    pub(crate) cost: f64,
+    pub(crate) usage_limit_reset_time: Option<TimestampMs>,
+    pub(crate) date: crate::cli::IsoDate,
+}
+
+pub(crate) type BlockEntry = UsageRecord<BlockDetails>;
+
+#[derive(Clone, Copy)]
+pub(crate) enum BlockView<'a> {
+    Report,
+    Session(&'a str),
+    Window,
+}
+
+pub(crate) fn read_block_file(
+    path: &Path,
+    projects_root: Option<&Path>,
+    tz: &JiffTimeZone,
+    pricing: PriceTable<'_>,
+    diagnostics: &Diagnostics,
+    view: BlockView<'_>,
+) -> (Vec<BlockEntry>, Option<std::fs::Metadata>) {
+    let hook_session = match view {
+        BlockView::Session(id) => Some(id),
+        BlockView::Window | BlockView::Report => None,
+    };
+    let path_matches =
+        hook_session.is_some_and(|id| crate::extract_session_parts(path, projects_root).0 == id);
+    let mut models = DisplayModels::default();
+    read_usage_batch(
+        path,
+        projects_root,
+        tz,
+        pricing,
+        diagnostics,
+        |entries, parsed, line| {
+            let details = BlockDetails {
+                cost: parsed.cost,
+                usage_limit_reset_time: crate::load::usage_limit_reset_time_from_line_bytes(
+                    line,
+                    parsed.is_api_error_message,
+                ),
+                date: parsed.date,
+            };
+            entries.push(UsageRecord {
+                in_session: path_matches
+                    || hook_session.is_some_and(|id| parsed.key.session_id.as_ref() == id),
+                key: parsed.key,
+                usage: parsed.usage,
+                is_sidechain: parsed.is_sidechain,
+                records_cost: parsed.cost_usd.is_some(),
+                model: models.intern(parsed.raw_model.as_deref(), &parsed.usage),
+                details,
+            });
+        },
+    )
 }
 
 impl ClaimEntry {
@@ -257,11 +359,14 @@ impl ClaimEntry {
             usage: *entry.usage(),
             is_sidechain: entry.is_sidechain(),
             records_cost: entry.records_cost(),
+            model: entry.model().map(Arc::from),
+            in_session: false,
+            details: (),
         }
     }
 }
 
-impl DedupEntry for ClaimEntry {
+impl<T> DedupEntry for UsageRecord<T> {
     fn timestamp(&self) -> TimestampMs {
         self.key.timestamp
     }
@@ -290,8 +395,20 @@ impl DedupEntry for ClaimEntry {
         &self.usage
     }
 
+    fn model(&self) -> Option<&str> {
+        self.model.as_deref()
+    }
+
     fn records_cost(&self) -> bool {
         self.records_cost
+    }
+
+    fn in_hook_session(&self) -> bool {
+        self.in_session
+    }
+
+    fn include_hook_session(&mut self) {
+        self.in_session = true;
     }
 }
 
@@ -300,6 +417,7 @@ pub(crate) fn read_claim_entries(
     projects_root: Option<&Path>,
     diagnostics: &Diagnostics,
 ) -> Vec<ClaimEntry> {
+    let mut models = DisplayModels::default();
     read_dedup_records(
         path,
         projects_root,
@@ -315,6 +433,9 @@ pub(crate) fn read_claim_entries(
                 usage: record.message.usage.usage,
                 is_sidechain,
                 records_cost: record.cost_usd.is_some(),
+                model: models.intern(record.message.model.as_deref(), &record.message.usage.usage),
+                in_session: false,
+                details: (),
             });
             for (index, advisor) in advisors.usages.into_iter().enumerate() {
                 entries.push(ClaimEntry {
@@ -322,10 +443,14 @@ pub(crate) fn read_claim_entries(
                     usage: advisor.usage,
                     is_sidechain,
                     records_cost: false,
+                    model: models.intern(Some(&advisor.model), &advisor.usage),
+                    in_session: false,
+                    details: (),
                 });
             }
         },
     )
+    .0
 }
 
 pub(crate) fn find_mirror_sessions(
@@ -370,13 +495,13 @@ fn read_dedup_records<E>(
     projects_root: Option<&Path>,
     diagnostics: &Diagnostics,
     mut build: impl FnMut(DedupKey, Admitted<'_>, &[u8], &mut Vec<E>),
-) -> Vec<E> {
+) -> (Vec<E>, Option<std::fs::Metadata>) {
     let (path_session_id, _) = crate::paths::extract_session_parts(path, projects_root);
     let path_session_id: Arc<str> = Arc::from(path_session_id);
     let mut recorded_session_id = Arc::clone(&path_session_id);
     let mut entries = Vec::new();
     let mut response_chains = ResponseChains::new(&path_session_id);
-    let _ = jsonl::read(path, Some(diagnostics), READ_POLICY, |current, _, _| {
+    let read = jsonl::read_with_metadata(path, Some(diagnostics), READ_POLICY, |current, _, _| {
         let line = current.bytes();
         let Admitted {
             record: mut data,
@@ -461,5 +586,5 @@ fn read_dedup_records<E>(
         );
         ControlFlow::<()>::Continue(())
     });
-    entries
+    (entries, read.ok().and_then(|(_, meta)| meta))
 }

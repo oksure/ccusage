@@ -12,7 +12,9 @@ let
   foundationCrates = [
     "ccusage-cli"
     "ccusage-core"
+    "ccusage-effects"
     "ccusage-environment"
+    "ccusage-json-array"
     "ccusage-adapter-common"
     "ccusage-terminal"
     "ccusage-zstd"

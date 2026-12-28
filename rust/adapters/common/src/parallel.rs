@@ -1,15 +1,43 @@
 use std::{
-    fs,
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Mutex, PoisonError},
     thread,
 };
 
 use ccusage_core::parallel::spawn_scoped_worker;
 
-pub fn chunk_file_indexes_by_size(files: &[PathBuf], chunk_count: usize) -> Vec<Vec<usize>> {
-    let chunk_count = chunk_count.max(1);
-    chunk_indexes_by_size(files, PathBuf::as_path, chunk_count)
+mod readers;
+pub use readers::{ReadSlot, ReadWorkers, plan_reads};
+pub(crate) use readers::{grouped_workers, wake_path_reader};
+
+impl ReadWorkers {
+    /// Skips workload inspection and the CPU query for a serial scan.
+    pub fn for_items(single_thread: bool, size: impl FnOnce() -> usize) -> Option<Self> {
+        if single_thread {
+            return None;
+        }
+        let items = size();
+        let available = if items > 1 {
+            thread::available_parallelism().map_or(1, usize::from)
+        } else {
+            1
+        };
+        plan_reads(single_thread, available, Some(items))
+    }
+}
+
+impl ReadSlot {
+    pub fn spawn<'scope, F, T>(
+        self,
+        scope: &'scope thread::Scope<'scope, '_>,
+        work: F,
+    ) -> thread::ScopedJoinHandle<'scope, T>
+    where
+        F: FnOnce() -> T + Send + 'scope,
+        T: Send + 'scope,
+    {
+        spawn_scoped_worker(scope, work)
+    }
 }
 
 fn chunk_indexes_by_size<I>(
@@ -17,11 +45,35 @@ fn chunk_indexes_by_size<I>(
     path: fn(&I) -> &Path,
     chunk_count: usize,
 ) -> Vec<Vec<usize>> {
-    let sizes = items
-        .iter()
-        .map(|item| fs::metadata(path(item)).map_or(0, |metadata| metadata.len()))
-        .collect();
-    balance_chunks(sizes, chunk_count)
+    let mut sizes = Vec::with_capacity(items.len());
+    let mut plain_bytes = Some(0_u64);
+    let mut documents = true;
+    for item in items {
+        let path = path(item);
+        let len = ccusage_core::profiler::metadata(path).ok().map(|m| m.len());
+        plain_bytes = plain_bytes.and_then(|bytes| {
+            let ext = path.extension()?;
+            documents &= ext == "json";
+            if ext == "json" || ext == "jsonl" {
+                Some(bytes.saturating_add(len?))
+            } else {
+                None
+            }
+        });
+        sizes.push(len.unwrap_or(1));
+    }
+    let count = plain_bytes.map_or(chunk_count, |bytes| {
+        let count = readers::file_workers(chunk_count, sizes.len(), bytes);
+        if documents {
+            readers::document_workers(count, sizes.len(), bytes)
+        } else {
+            count
+        }
+    });
+    if count <= 1 {
+        return vec![(0..items.len()).collect()];
+    }
+    balance_chunks(sizes, count)
 }
 
 fn balance_chunks(sizes: Vec<u64>, chunk_count: usize) -> Vec<Vec<usize>> {
@@ -57,12 +109,7 @@ fn chunk_by_count(len: usize, workers: usize) -> Vec<Vec<usize>> {
 }
 
 pub fn worker_count(single_thread: bool, items: usize) -> usize {
-    if single_thread || items <= 1 {
-        return 1;
-    }
-    thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(items)
+    ReadWorkers::for_items(single_thread, || items).map_or(1, |plan| plan.count())
 }
 
 pub enum Split<I> {
@@ -76,19 +123,42 @@ where
     T: Send,
     F: Fn(&I) -> T + Sync,
 {
-    let workers = worker_count(single_thread, items.len());
-    if workers == 1 {
-        return items.iter().map(map).collect();
-    }
+    let readers = ReadWorkers::for_items(single_thread, || items.len());
+    map_parallel_with(items, readers, split, |_: &mut (), item| map(item))
+}
+
+pub(crate) fn map_parallel_with<I, T, S>(
+    items: &[I],
+    readers: Option<ReadWorkers>,
+    split: Split<I>,
+    map: impl Fn(&mut S, &I) -> T + Sync,
+) -> Vec<T>
+where
+    I: Sync,
+    T: Send,
+    S: Default,
+{
+    let serial = || {
+        let mut state = S::default();
+        items.iter().map(|item| map(&mut state, item)).collect()
+    };
+    let Some(readers) = readers.filter(|_| !items.is_empty()) else {
+        return serial();
+    };
+    let workers = readers.count();
     let chunks = match split {
         Split::BySize(path) => chunk_indexes_by_size(items, path, workers),
         Split::ByCount => chunk_by_count(items.len(), workers),
     };
+    if chunks.len() == 1 {
+        return serial();
+    }
     let results = Mutex::new(Vec::with_capacity(items.len()));
-    run_chunks(chunks, &|chunk| {
+    run_chunks(readers, chunks, &|chunk| {
+        let mut state = S::default();
         let done = chunk
             .into_iter()
-            .map(|index| (index, map(&items[index])))
+            .map(|index| (index, map(&mut state, &items[index])))
             .collect::<Vec<_>>();
         results
             .lock()
@@ -105,12 +175,20 @@ where
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-fn run_chunks(chunks: Vec<Vec<usize>>, work: &(dyn Fn(Vec<usize>) + Sync)) {
+fn run_chunks(
+    mut readers: ReadWorkers,
+    chunks: Vec<Vec<usize>>,
+    work: &(dyn Fn(Vec<usize>) + Sync),
+) {
     thread::scope(|scope| {
-        let workers = chunks
-            .into_iter()
-            .map(|chunk| spawn_scoped_worker(scope, move || work(chunk)))
-            .collect::<Vec<_>>();
+        let mut workers = Vec::with_capacity(chunks.len());
+        for chunk in chunks {
+            if let Some(slot) = readers.take_slot() {
+                workers.push(slot.spawn(scope, move || work(chunk)));
+            } else {
+                work(chunk);
+            }
+        }
         for worker in workers {
             worker
                 .join()

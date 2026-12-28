@@ -127,7 +127,7 @@ impl Snapshot {
             path,
             Some(&local),
             ReadPolicy {
-                compressed: true,
+                source: jsonl::ReadSource::Zstd,
                 ..ReadPolicy::PLAIN
             },
             |line, _, _| {

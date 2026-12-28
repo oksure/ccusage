@@ -1,6 +1,6 @@
 use crate::{CodexRawUsage, CodexTokenUsageEvent};
 
-use super::CodexForkReplay;
+use super::{CodexForkReplay, cache::Recording};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CodexOwnershipMarker {
@@ -14,6 +14,8 @@ pub(super) enum CodexReplayResolution<'a> {
 }
 
 pub(super) struct CodexReplayFilter<'a> {
+    pub(super) recording: Option<Recording>,
+    pub(super) deferred: bool,
     fork: Option<CodexForkReplay<'a>>,
     pending: Vec<CodexTokenUsageEvent>,
     own_start: Option<usize>,
@@ -23,6 +25,8 @@ pub(super) struct CodexReplayFilter<'a> {
 impl<'a> CodexReplayFilter<'a> {
     pub(super) fn new(fork: Option<CodexForkReplay<'a>>) -> Self {
         Self {
+            recording: None,
+            deferred: false,
             fork,
             pending: Vec::new(),
             own_start: None,
@@ -40,8 +44,13 @@ impl<'a> CodexReplayFilter<'a> {
         thread_id: Option<&str>,
         visit: &mut impl FnMut(CodexTokenUsageEvent),
     ) -> Option<CodexReplayResolution<'a>> {
-        let fork = self.fork?;
         let thread_id = thread_id.filter(|id| !id.trim().is_empty());
+        if let Some(recording) = &mut self.recording
+            && (self.fork.is_some() || self.deferred)
+        {
+            recording.marker(marker, thread_id);
+        }
+        let fork = self.fork?;
         let is_own = thread_id.is_some() && thread_id == fork.child_id;
         if is_own {
             self.own_start.get_or_insert(self.pending.len());
@@ -75,6 +84,12 @@ impl<'a> CodexReplayFilter<'a> {
         event: CodexTokenUsageEvent,
         visit: &mut impl FnMut(CodexTokenUsageEvent),
     ) {
+        if let Some(recording) = &mut self.recording {
+            recording.event(&event);
+            if self.deferred {
+                return;
+            }
+        }
         if self.fork.is_none() {
             visit(event);
             return;

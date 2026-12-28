@@ -17,6 +17,11 @@ skipped. A request found in more than one root is counted once.
 
 DeepSeek Harness keeps earlier log generations beside the newest one after a session migrates,
 so the adapter reads only the highest `v<N>` generation in each session directory.
+An extra link in the same directory cannot change a log’s generation. A link
+from another root cannot restore a superseded log or hide a current one. If
+two directories point to each other’s logs as replacements, the report keeps
+both original sessions.
+
 `session.jsonl` is generation zero. Compressed logs are appended one zstd frame per write batch,
 so a torn final frame keeps the records before it. When the log does not change during the read,
 the torn tail is reported as skipped input; a log that is still being written is only noted at
@@ -62,8 +67,11 @@ When uncached input is recorded and output is absent, the exact full-call total 
 output after subtracting uncached input and both cache buckets.
 
 Assistant messages and attempts use the route from the most recent `request/header` or
-`request/context`; compaction summaries use the provider and model they name. A request without a
-model is reported as `unknown`, and a missing session ID falls back to the session directory name.
+`request/context`, except that a non-empty `data.message.source.replayState.response.responseModel`
+overrides the route model for that message (for example when a router such as `auto` answers with a
+concrete model) without changing the route for later requests; compaction summaries use the
+provider and model they name. A request without a model is reported as `unknown`, and a missing
+session ID falls back to the session directory name.
 
 DeepSeek Harness records no cost. `auto` and `calculate` price the tokens from the shared pricing
 map; `display` reports zero cost. First-party routes (`deepseek`, `deepseek-official`,

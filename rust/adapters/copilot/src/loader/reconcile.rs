@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use super::balance::count_requests;
 use crate::TimestampMs;
 use crate::parser::{CallIdKind, CallIds, CopilotUsageEntry, CopilotUsageRecordEntry};
 
@@ -24,7 +25,25 @@ pub(super) fn recorded_otel_calls(
     records.sort_by_key(|record| (record.timestamp, record.dedup_key.as_str()));
     let mut matched = vec![false; records.len()];
     let mut replaced = HashMap::new();
-    for kind in [CallIdKind::ServiceRequest, CallIdKind::Response] {
+    // NOTE(2026-12-26, #2874): A copied request ID is only a hint about a local anonymous span. Reserve corroborated pairs before a nearer span on the same turn can take the receipt.
+    enum Pass {
+        Request,
+        CopiedRequest,
+        LocalResponse,
+        LocalCoverage,
+        Response,
+    }
+    for pass in [
+        Pass::Request,
+        Pass::CopiedRequest,
+        Pass::LocalResponse,
+        Pass::LocalCoverage,
+        Pass::Response,
+    ] {
+        let kind = match pass {
+            Pass::Request | Pass::CopiedRequest => CallIdKind::ServiceRequest,
+            Pass::LocalResponse | Pass::LocalCoverage | Pass::Response => CallIdKind::Response,
+        };
         for (position, record) in records.iter().enumerate() {
             if matched[position] {
                 continue;
@@ -37,14 +56,49 @@ pub(super) fn recorded_otel_calls(
                 .flatten()
                 .copied()
                 .filter(|index| {
-                    otel_entries[*index].model == record.model && !replaced.contains_key(index)
+                    let entry = &otel_entries[*index];
+                    if entry.model != record.model {
+                        return false;
+                    }
+                    let local = entry.session_id == record.session_id;
+                    let prior = replaced.get(index);
+                    if prior.is_some() && !matches!(pass, Pass::LocalCoverage) {
+                        return false;
+                    }
+                    match pass {
+                        Pass::Request => {
+                            !entry.call_ids.has_indirect_request()
+                                || (local && entry.call_ids.same_response(&record.call_ids))
+                        }
+                        Pass::LocalResponse => {
+                            local && entry.call_ids.compatible_request(&record.call_ids)
+                        }
+                        Pass::CopiedRequest => entry.call_ids.has_indirect_request(),
+                        // NOTE(2026-12-26, #2874): Only the named copy's own receipt can remove its tokens. A separate local receipt can confirm credit coverage and still replace its own usage.
+                        Pass::LocalCoverage => {
+                            local && prior == Some(&false) && entry.call_ids.has_indirect_request()
+                        }
+                        Pass::Response => entry.call_ids.compatible_request(&record.call_ids),
+                    }
                 })
                 .min_by_key(|index| {
-                    let row = otel_entries[*index].timestamp.as_millis();
-                    (row.abs_diff(record.timestamp.as_millis()), row, *index)
+                    let entry = &otel_entries[*index];
+                    let row = entry.timestamp.as_millis();
+                    (
+                        matches!(pass, Pass::Request) && entry.call_ids.has_indirect_request(),
+                        row.abs_diff(record.timestamp.as_millis()),
+                        row,
+                        *index,
+                    )
                 });
             if let Some(index) = nearest {
-                replaced.insert(index, otel_entries[index].session_id == record.session_id);
+                if matches!(pass, Pass::LocalCoverage) {
+                    replaced.insert(index, true);
+                    continue;
+                }
+                let covers = !matches!(pass, Pass::CopiedRequest)
+                    && otel_entries[index].session_id == record.session_id;
+                replaced.insert(index, covers);
                 matched[position] = true;
             }
         }
@@ -82,7 +136,26 @@ pub(super) fn deduplicate_usage_records(
 pub(super) struct SessionStateReconciliation {
     pub(super) entries: Vec<CopilotUsageEntry>,
     pub(super) otel_after: HashMap<(String, String), OtelCutoff>,
-    pub(super) attributed_nano_aiu: HashMap<(String, i64), u64>,
+    pub(super) attributed_nano_aiu: ModelCredits,
+}
+
+#[derive(Default)]
+pub(super) struct ModelCredits(HashMap<(String, i64), u64>);
+
+impl ModelCredits {
+    fn record(&mut self, entry: &CopilotUsageEntry) {
+        let attributed = self
+            .0
+            .entry((entry.session_id.clone(), entry.timestamp.as_millis()))
+            .or_default();
+        *attributed = attributed.saturating_add(entry.nano_aiu.unwrap_or_default());
+    }
+
+    pub(super) fn take(&mut self, session: &str, timestamp: TimestampMs) -> u64 {
+        self.0
+            .remove(&(session.to_owned(), timestamp.as_millis()))
+            .unwrap_or_default()
+    }
 }
 
 pub(super) struct OtelCutoff {
@@ -120,24 +193,18 @@ fn otel_replacement_start(
     }
     let mut start = None;
     let mut counted_calls = 0;
-    let mut otel_calls = 0_u64;
     let mut reported_calls = 0_u64;
     let mut previous_requests = 0;
     for (position, index) in sorted.iter().enumerate() {
         let entry = &entries[*index];
-        let calls_through_shutdown = calls.partition_point(|call| *call <= entry.timestamp);
-        let interval_calls = calls_through_shutdown - counted_calls;
-        counted_calls = calls_through_shutdown;
-        if start.is_none() && interval_calls > 0 {
-            start = Some(position);
-        }
-        if start.is_some() {
-            otel_calls += interval_calls as u64;
-            reported_calls += entry.request_count.saturating_sub(previous_requests);
+        counted_calls = calls.partition_point(|call| *call <= entry.timestamp);
+        if counted_calls > 0 {
+            start.get_or_insert(position);
+            reported_calls = count_requests(reported_calls, previous_requests, entry.request_count);
         }
         previous_requests = entry.request_count;
     }
-    start.filter(|_| otel_calls > reported_calls)
+    start.filter(|_| counted_calls as u64 > reported_calls)
 }
 
 pub(super) fn reconcile_session_state_entries(
@@ -156,7 +223,7 @@ pub(super) fn reconcile_session_state_entries(
     }
     let mut interval_indices = Vec::new();
     let mut otel_after = HashMap::new();
-    let mut attributed_nano_aiu = HashMap::<(String, i64), u64>::new();
+    let mut attributed_nano_aiu = ModelCredits::default();
     let mut keys = grouped.keys().cloned().collect::<Vec<_>>();
     keys.sort();
     for key in keys {
@@ -191,9 +258,7 @@ pub(super) fn reconcile_session_state_entries(
                 |baseline| subtract_usage(current, baseline),
             );
             previous = Some(current);
-            *attributed_nano_aiu
-                .entry((current.session_id.clone(), current.timestamp.as_millis()))
-                .or_default() += reconciled.nano_aiu.unwrap_or_default();
+            attributed_nano_aiu.record(&reconciled);
             if latest_visible.is_none_or(|latest_pos| position > latest_pos)
                 || otel_start.is_some_and(|start| position >= start)
                 || since_millis.is_some_and(|start| current.timestamp.as_millis() < start)

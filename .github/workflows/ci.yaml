@@ -151,16 +151,14 @@ jobs:
       - parallel:
           - name: Run nix flake check
             run: nix flake check --print-build-logs
+          - name: Verify Rust contracts
+            run: nix build --no-link .#verify-rust
           - name: JS tests and typecheck
             run: |
               nix profile install --inputs-from . .#pnpm .#oxlint nixpkgs#nodejs nixpkgs#bun
               nix run --inputs-from . nixpkgs#just -- install
               nix run --inputs-from . nixpkgs#just -- test-node
               nix run --inputs-from . nixpkgs#just -- typecheck
-          - name: Babashka performance harness test
-            run: nix run --inputs-from . nixpkgs#just -- ccusage::test-performance-harness
-          - name: Babashka diff-refs test
-            run: nix run --inputs-from . nixpkgs#just -- ccusage::test-diff-refs
       - name: Root test dependency layers for the sticky disk
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
@@ -268,7 +266,7 @@ jobs:
             tar -xf "$archive"
           done
       - id: publish
-        run: pnpm dlx pkg-pr-new@0.0.95 publish --pnpm --bin './apps/ccusage' './packages/ccusage-linux-arm64' './packages/ccusage-linux-x64' './packages/ccusage-darwin-arm64' './packages/ccusage-darwin-x64' './packages/ccusage-win32-x64'
+        run: pnpm dlx pkg-pr-new@0.0.96 publish --pnpm --bin './apps/ccusage' './packages/ccusage-linux-arm64' './packages/ccusage-linux-x64' './packages/ccusage-darwin-arm64' './packages/ccusage-darwin-x64' './packages/ccusage-win32-x64'
       - id: preview-url
         env:
           URLS: ${{ steps.publish.outputs.urls }}
@@ -365,6 +363,17 @@ jobs:
           }
           Invoke-Ccusage @('--version') | Out-Host
           if ($LASTEXITCODE -ne 0) { throw '--version failed' }
+          if ($env:RUNNER_KIND -eq 'bun') {
+            $hook = @{
+              session_id = 'preview-e2e-session'
+              transcript_path = Join-Path $env:CLAUDE_CONFIG_DIR 'projects/preview-e2e-project/preview-e2e-session/chat.jsonl'
+              model = @{ id = 'claude-opus-4-6'; display_name = 'Opus' }
+              cost = @{ total_cost_usd = 12.34 }
+            } | ConvertTo-Json -Compress
+            $line = $hook | bun x --bun --package $url ccusage statusline --offline --no-cache --cost-source cc
+            if ($LASTEXITCODE -ne 0) { throw 'Bun statusline failed' }
+            if ("$line" -notlike '*$12.34*') { throw 'Bun statusline lost the session cost from stdin' }
+          }
           foreach ($cmd in 'daily', 'monthly', 'session') {
             foreach ($mode in @(@('--offline'), @())) {
               $label = "$cmd $($mode -join ' ')".Trim()
@@ -431,7 +440,7 @@ jobs:
       - name: Compare performance
         run: |
           fixtures="$RUNNER_TEMP/ccusage-fixtures"
-          apps/ccusage/scripts/compare-pr-performance.bb \
+          apps/ccusage/scripts/compare-pr-performance \
             --base-bin "$RUNNER_TEMP/ccusage-base/bin/ccusage" \
             --base-sha "$BASE_SHA" \
             --head-bin "$RUNNER_TEMP/ccusage-head/bin/ccusage" \
@@ -443,6 +452,7 @@ jobs:
             --proxy-fixture-dir "$fixtures/proxy" \
             --small-fixture-dir "$fixtures/small" \
             --opencode-fixture-dir "$fixtures/opencode" \
+            --opencode-forks-fixture-dir "$fixtures/opencode-forks" \
             --warmup 2 \
             --runs 11 \
             --output "$RUNNER_TEMP/ccusage-perf-comment.md"

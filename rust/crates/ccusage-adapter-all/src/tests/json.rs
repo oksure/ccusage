@@ -1,4 +1,5 @@
 use super::*;
+use ccusage_core::output::json_output;
 
 #[test]
 fn renders_all_report_json_with_period_and_agent_metadata() {
@@ -119,8 +120,10 @@ fn all_report_totals_list_unpriced_models_only_when_present() {
         ],
         AgentReportKind::Session,
         false,
+        None,
     );
-    let sections = serde_json::to_value(&sections).unwrap();
+    let sections =
+        serde_json::to_value(json_output(&json_args()).unwrap().prepare(sections)).unwrap();
     assert!(
         sections["totals"].get("unpricedModels").is_none(),
         "sections totals follow the invoked section only"
@@ -141,8 +144,10 @@ fn all_report_totals_list_unpriced_models_only_when_present() {
         ],
         AgentReportKind::Session,
         false,
+        None,
     );
-    let sections = serde_json::to_value(&sections).unwrap();
+    let sections =
+        serde_json::to_value(json_output(&json_args()).unwrap().prepare(sections)).unwrap();
     assert_eq!(
         sections["totals"]["unpricedModels"],
         json!(["new-model"]),
@@ -328,7 +333,9 @@ fn renders_multi_section_json_with_command_totals() {
         (AgentReportKind::Session, session_rows.clone()),
     ];
 
-    let report = sections_report_json(&sections, AgentReportKind::Daily, false);
+    let report = sections_report_json(&sections, AgentReportKind::Daily, false, None);
+    let args = json_args();
+    let report = json_output(&args).unwrap().prepare(report);
     let value = serde_json::to_value(&report).unwrap();
 
     assert_eq!(
@@ -359,7 +366,9 @@ fn renders_multi_section_json_keys_in_invoked_section_order_with_totals_last() {
         (AgentReportKind::Session, Vec::new()),
     ];
 
-    let report = sections_report_json(&sections, AgentReportKind::Weekly, false);
+    let report = sections_report_json(&sections, AgentReportKind::Weekly, false, None);
+    let args = json_args();
+    let report = json_output(&args).unwrap().prepare(report);
     let serialized = serde_json::to_string(&report).unwrap();
 
     assert_eq!(
