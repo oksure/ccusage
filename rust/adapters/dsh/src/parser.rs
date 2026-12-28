@@ -1,14 +1,16 @@
-use ccusage_adapter_common::billing::{billing_route, host_provider, price_entry_for_provider};
+use ccusage_adapter_common::billing::{ModelPriceCache, billing_route, host_provider};
 use ccusage_adapter_common::{
     UnitError,
     jsonl::{self, Interruption, Line, ReadFailure, ReadPolicy},
 };
 use ccusage_core::cost::PriceTable;
-use ccusage_core::{
-    cost::{EntryPricing, UsageGranularity},
-    pricing::{BillingRoute, MatchKind},
+use ccusage_core::pricing::{BillingRoute, MatchKind};
+use std::{
+    io,
+    ops::ControlFlow,
+    path::Path,
+    sync::{Arc, OnceLock},
 };
-use std::{io, ops::ControlFlow, path::Path, sync::Arc};
 
 use jiff::tz::TimeZone as JiffTimeZone;
 use serde::Deserialize;
@@ -20,6 +22,7 @@ use crate::{
 
 use super::paths::is_compressed;
 const UNKNOWN_MODEL: &str = "unknown";
+const MAX_RESPONSE_MODEL_LEN: usize = 256;
 
 #[derive(Debug, Deserialize)]
 struct HeaderLine {
@@ -35,7 +38,7 @@ struct HeaderLine {
     is_seeded: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct EventLine {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     r#type: Option<String>,
@@ -47,7 +50,7 @@ struct EventLine {
     data: Option<EventData>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 struct EventData {
     #[serde(default, deserialize_with = "jsonl::non_empty_string")]
     provider: Option<String>,
@@ -55,6 +58,8 @@ struct EventData {
     model: Option<String>,
     #[serde(default, deserialize_with = "jsonl::lenient_object")]
     header: Option<RequestHeader>,
+    #[serde(default)]
+    message: MessageResponseModel,
     #[serde(default, deserialize_with = "jsonl::lenient_object")]
     usage: Option<TokenUsage>,
     #[serde(default, deserialize_with = "jsonl::lenient_vec")]
@@ -64,6 +69,23 @@ struct EventData {
 }
 
 impl EventData {
+    // NOTE(2026-12-28, dsh 0.3.0-rc.4): DeepSeek Harness writes the concrete responding model at data.message.source.replayState.response.responseModel when a router such as `auto` delegates a request. Prefer it per message without overwriting the session route.
+    fn take_response_model(&mut self) -> Option<String> {
+        let model = self.message.0.take()?.0?.0?.0?.0?;
+        if model.len() > MAX_RESPONSE_MODEL_LEN || model.chars().any(char::is_control) {
+            return None;
+        }
+        let trimmed = model.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(if trimmed.len() == model.len() {
+            model
+        } else {
+            trimmed.to_owned()
+        })
+    }
+
     // NOTE(2026-11-16, #2112): DeepSeek Harness's meter falls back to the last streamed usage chunk when an assistant event lacks settled usage. That chunk can include usage from a failed or aborted stream.
     fn settled_usage(self) -> Option<TokenUsage> {
         self.usage.or_else(|| {
@@ -99,6 +121,37 @@ struct RequestHeader {
     #[serde(default, deserialize_with = "jsonl::lenient_object")]
     config: Option<Route>,
 }
+
+struct SourceField;
+impl jsonl::FieldName for SourceField {
+    const NAME: &'static str = "source";
+}
+
+struct ReplayStateField;
+impl jsonl::FieldName for ReplayStateField {
+    const NAME: &'static str = "replayState";
+}
+
+struct ResponseField;
+impl jsonl::FieldName for ResponseField {
+    const NAME: &'static str = "response";
+}
+
+struct ResponseModelField;
+impl jsonl::FieldName for ResponseModelField {
+    const NAME: &'static str = "responseModel";
+}
+
+type MessageResponseModel = jsonl::FirstField<
+    SourceField,
+    jsonl::FirstField<
+        ReplayStateField,
+        jsonl::FirstField<
+            ResponseField,
+            jsonl::FirstField<ResponseModelField, jsonl::LenientString>,
+        >,
+    >,
+>;
 
 #[derive(Debug, Default, Deserialize)]
 struct Route {
@@ -143,24 +196,39 @@ struct TokenUsage {
     cache_write_tokens: u64,
 }
 
-#[derive(Debug, Clone)]
-pub(super) struct DshUsageEntry {
+struct ParsedDshEntry {
     timestamp: TimestampMs,
-    session_id: String,
-    cwd: Option<Arc<str>>,
     seq: Option<i64>,
-    provider: Option<String>,
-    model: String,
+    provider: Option<Arc<str>>,
+    model: Arc<str>,
     usage: TokenUsageRaw,
     report_remainder: u64,
 }
 
+pub(super) struct DshDedupeMeta {
+    seq: Option<i64>,
+    provider: Option<Arc<str>>,
+    cwd: Option<Arc<str>>,
+}
+
+#[derive(Default)]
+pub(super) struct DshSessionFile {
+    pub(super) session_id: Option<Arc<str>>,
+    pub(super) strict_seq: bool,
+    pub(super) entries: Vec<LoadedEntry>,
+    pub(super) meta: Vec<DshDedupeMeta>,
+}
+
 pub(super) fn read_session_file(
+    prices: &mut ModelPriceCache,
     path: &Path,
+    tz: &JiffTimeZone,
+    pricing: PriceTable<'_>,
     diagnostics: &Diagnostics,
-) -> Result<Vec<DshUsageEntry>, UnitError> {
+) -> Result<DshSessionFile, UnitError> {
     let mut session = SessionFold::default();
-    let prefilter = LinePrefilter::any(&EVENT_MARKERS);
+    static PREFILTER: OnceLock<LinePrefilter> = OnceLock::new();
+    let prefilter = PREFILTER.get_or_init(|| LinePrefilter::any(&EVENT_MARKERS));
     let policy = if is_compressed(path) {
         ReadPolicy {
             source: jsonl::ReadSource::Zstd,
@@ -180,12 +248,12 @@ pub(super) fn read_session_file(
         },
         |line, _, local| {
             if let Some(local) = local {
-                session.record(line, path, local, &prefilter);
+                session.record(line, path, local, prefilter);
             }
             ControlFlow::<()>::Continue(())
         },
     )?;
-    Ok(session.finish(path, diagnostics))
+    Ok(session.finish(path, prices, tz, pricing, diagnostics))
 }
 
 fn compressed_interruption(failure: ReadFailure) -> Interruption {
@@ -238,7 +306,7 @@ enum Header {
     Pending,
     Rejected,
     Accepted {
-        session_id: String,
+        session_id: Arc<str>,
         created_at: Option<TimestampMs>,
         cwd: Option<Arc<str>>,
     },
@@ -248,9 +316,12 @@ enum Header {
 struct SessionFold {
     header: Header,
     awaiting_seed_end: bool,
-    route: Route,
-    entries: Vec<DshUsageEntry>,
+    route_provider: Option<Arc<str>>,
+    route_model: Option<Arc<str>>,
+    entries: Vec<ParsedDshEntry>,
     undated: Vec<u32>,
+    last_seq: Option<i64>,
+    non_strict_seq: bool,
 }
 
 impl SessionFold {
@@ -267,12 +338,7 @@ impl SessionFold {
             }
             return;
         }
-        let Header::Accepted {
-            session_id,
-            created_at,
-            cwd,
-        } = &self.header
-        else {
+        let Header::Accepted { created_at, .. } = &self.header else {
             return;
         };
         if !line.selected(Some(prefilter)) {
@@ -283,24 +349,33 @@ impl SessionFold {
         };
         let number = line.number();
         let Self {
-            route,
+            route_provider,
+            route_model,
             entries,
             undated,
             awaiting_seed_end,
+            last_seq,
+            non_strict_seq,
             ..
         } = self;
-        let Some(data) = event.data else {
+        let Some(mut data) = event.data else {
             return;
         };
         let usage = match event.r#type.as_deref() {
             Some("request/header") => {
-                if let Some(config) = data.header.and_then(|header| header.config) {
-                    update_route(route, config.provider, config.model);
+                if let Some(config) = data.header.and_then(|header| header.config)
+                    && let Some(model) = config.model
+                {
+                    *route_provider = config.provider.map(Arc::from);
+                    *route_model = Some(Arc::from(model));
                 }
                 return;
             }
             Some("request/context") => {
-                update_route(route, data.provider, data.model);
+                if let Some(model) = data.model {
+                    *route_provider = data.provider.map(Arc::from);
+                    *route_model = Some(Arc::from(model));
+                }
                 return;
             }
             // NOTE(2026-11-16, #2112): A DeepSeek Harness fork can carry more than one inherited marker from its ancestry. Only usage after the last marker belongs to the current session.
@@ -309,15 +384,28 @@ impl SessionFold {
                     entries.clear();
                     undated.clear();
                     *awaiting_seed_end = false;
+                    *last_seq = None;
+                    *non_strict_seq = false;
                 }
                 return;
             }
-            Some("assistant/message" | "assistant/attempt") => data
-                .settled_usage()
-                .map(|usage| (usage, route.provider.clone(), route.model.clone())),
-            Some("compaction/summary") => {
-                data.usage.map(|usage| (usage, data.provider, data.model))
+            Some("assistant/message" | "assistant/attempt") => {
+                let response_model = data.take_response_model().map(Arc::from);
+                data.settled_usage().map(|usage| {
+                    (
+                        usage,
+                        route_provider.clone(),
+                        response_model.or_else(|| route_model.clone()),
+                    )
+                })
             }
+            Some("compaction/summary") => data.usage.map(|usage| {
+                (
+                    usage,
+                    data.provider.map(Arc::from),
+                    data.model.map(Arc::from),
+                )
+            }),
             _ => None,
         };
         let Some((usage, provider, model)) = usage else {
@@ -350,13 +438,15 @@ impl SessionFold {
             undated.push(number);
             return;
         };
-        entries.push(DshUsageEntry {
+        match event.seq {
+            Some(seq) if last_seq.is_none_or(|prev| seq > prev) => *last_seq = Some(seq),
+            _ => *non_strict_seq = true,
+        }
+        entries.push(ParsedDshEntry {
             timestamp,
-            session_id: session_id.clone(),
-            cwd: cwd.clone(),
             seq: event.seq,
             provider,
-            model: model.unwrap_or_else(|| UNKNOWN_MODEL.to_string()),
+            model: model.unwrap_or_else(|| Arc::from(UNKNOWN_MODEL)),
             usage: raw_usage,
             report_remainder,
         });
@@ -379,7 +469,7 @@ impl SessionFold {
         // NOTE(2026-11-16, #2112): DeepSeek Harness seeds a fork by copying its parent up to the inherited marker. A seeded log without that marker contains only parent usage.
         self.awaiting_seed_end = header.is_seeded;
         self.header = Header::Accepted {
-            session_id: header.id.unwrap_or_else(|| session_id_from_path(path)),
+            session_id: Arc::from(header.id.unwrap_or_else(|| session_id_from_path(path))),
             created_at: header
                 .created_at
                 .filter(|millis| *millis > 0)
@@ -388,11 +478,20 @@ impl SessionFold {
         };
     }
 
-    fn finish(self, path: &Path, diagnostics: &Diagnostics) -> Vec<DshUsageEntry> {
+    fn finish(
+        self,
+        path: &Path,
+        prices: &mut ModelPriceCache,
+        tz: &JiffTimeZone,
+        pricing: PriceTable<'_>,
+        diagnostics: &Diagnostics,
+    ) -> DshSessionFile {
         let Self {
+            header,
             awaiting_seed_end,
             entries,
             undated,
+            non_strict_seq,
             ..
         } = self;
         if awaiting_seed_end {
@@ -404,7 +503,10 @@ impl SessionFold {
                     path.display()
                 ),
             );
-            return Vec::new();
+            return DshSessionFile {
+                strict_seq: true,
+                ..DshSessionFile::default()
+            };
         }
         for number in undated {
             diagnostics.record(Skip::record(
@@ -414,7 +516,40 @@ impl SessionFold {
                 "request has no time and its session header no createdAt",
             ));
         }
-        entries
+        let Header::Accepted {
+            session_id, cwd, ..
+        } = header
+        else {
+            return DshSessionFile {
+                strict_seq: true,
+                ..DshSessionFile::default()
+            };
+        };
+        let project = Arc::<str>::from("dsh");
+        let project_path = cwd.clone().unwrap_or_else(|| Arc::from("DeepSeek Harness"));
+        let mut loaded = Vec::with_capacity(entries.len());
+        let mut meta = Vec::with_capacity(entries.len());
+        for parsed in entries {
+            let entry = build_loaded_entry(
+                prices,
+                &parsed,
+                (&project, &session_id, &project_path),
+                tz,
+                pricing,
+            );
+            loaded.push(entry);
+            meta.push(DshDedupeMeta {
+                seq: parsed.seq,
+                provider: parsed.provider,
+                cwd: cwd.clone(),
+            });
+        }
+        DshSessionFile {
+            session_id: Some(session_id),
+            strict_seq: !non_strict_seq,
+            entries: loaded,
+            meta,
+        }
     }
 }
 
@@ -427,13 +562,6 @@ fn is_usage_event(value: &serde_json::Value) -> bool {
         .is_some_and(|data| data.get("usage").is_some() || data.get("stream").is_some())
 }
 
-fn update_route(route: &mut Route, provider: Option<String>, model: Option<String>) {
-    if let Some(model) = model {
-        route.provider = provider;
-        route.model = Some(model);
-    }
-}
-
 fn session_id_from_path(path: &Path) -> String {
     path.parent()
         .and_then(Path::file_name)
@@ -443,102 +571,112 @@ fn session_id_from_path(path: &Path) -> String {
         .to_string()
 }
 
-pub(super) fn dsh_entry_key(entry: &DshUsageEntry) -> String {
+#[derive(Hash, PartialEq, Eq)]
+pub(super) enum DshEntryKey {
+    Seq(Arc<str>, i64),
+    Fallback(Arc<str>, TimestampMs, String, [u64; 4]),
+}
+
+pub(super) fn dsh_record_key((entry, meta): &(LoadedEntry, DshDedupeMeta)) -> DshEntryKey {
     let usage = entry.usage;
-    match entry.seq {
-        Some(seq) => format!("{}:{seq}", entry.session_id),
-        None => format!(
-            "{}:{}:{}:{}:{}:{}:{}",
-            entry.session_id,
-            entry.timestamp.as_millis(),
-            entry.model,
-            usage.input_tokens,
-            ccusage_core::AdditionalTokens {
-                reasoning: 0,
-                report_remainder: entry.report_remainder,
-            }
-            .replay_counts(usage.output_tokens)
-            .0,
-            usage.cache_creation_input_tokens,
-            usage.cache_read_input_tokens,
+    match meta.seq {
+        Some(seq) => DshEntryKey::Seq(Arc::clone(&entry.session_id), seq),
+        None => DshEntryKey::Fallback(
+            Arc::clone(&entry.session_id),
+            entry.timestamp,
+            entry.model.clone().unwrap_or_default(),
+            [
+                usage.input_tokens,
+                ccusage_core::AdditionalTokens {
+                    reasoning: 0,
+                    report_remainder: entry.extra_total_tokens,
+                }
+                .replay_counts(usage.output_tokens)
+                .0,
+                usage.cache_creation_input_tokens,
+                usage.cache_read_input_tokens,
+            ],
         ),
     }
 }
 
-impl DshUsageEntry {
-    pub(super) fn preferred_over(&self, other: &Self) -> bool {
-        self.billable_token_rank()
-            .cmp(&other.billable_token_rank())
-            .then_with(|| self.report_remainder.cmp(&other.report_remainder))
-            .then_with(|| other.timestamp.cmp(&self.timestamp))
-            .then_with(|| {
-                (&self.model, &self.provider, &self.cwd).cmp(&(
-                    &other.model,
-                    &other.provider,
-                    &other.cwd,
-                ))
-            })
-            .is_gt()
-    }
-
-    fn billable_token_rank(&self) -> (u128, u64, u64, u64) {
-        let usage = self.usage;
-        let cache_write = usage.cache_creation_token_count();
-        let total = u128::from(usage.input_tokens)
-            + u128::from(usage.output_tokens)
-            + u128::from(cache_write)
-            + u128::from(usage.cache_read_input_tokens);
-        (total, usage.output_tokens, usage.input_tokens, cache_write)
-    }
+pub(super) fn dsh_record_preferred_over(
+    (entry, meta): &(LoadedEntry, DshDedupeMeta),
+    (other, other_meta): &(LoadedEntry, DshDedupeMeta),
+) -> bool {
+    billable_token_rank(entry.usage)
+        .cmp(&billable_token_rank(other.usage))
+        .then_with(|| entry.extra_total_tokens.cmp(&other.extra_total_tokens))
+        .then_with(|| other.timestamp.cmp(&entry.timestamp))
+        .then_with(|| {
+            (entry.model.as_deref(), &meta.provider, &meta.cwd).cmp(&(
+                other.model.as_deref(),
+                &other_meta.provider,
+                &other_meta.cwd,
+            ))
+        })
+        .is_gt()
 }
 
-pub(super) fn dsh_entry_to_loaded(
-    entry: DshUsageEntry,
+fn billable_token_rank(usage: TokenUsageRaw) -> (u128, u64, u64, u64) {
+    let cache_write = usage.cache_creation_token_count();
+    let total = u128::from(usage.input_tokens)
+        + u128::from(usage.output_tokens)
+        + u128::from(cache_write)
+        + u128::from(usage.cache_read_input_tokens);
+    (total, usage.output_tokens, usage.input_tokens, cache_write)
+}
+
+fn build_loaded_entry(
+    prices: &mut ModelPriceCache,
+    parsed: &ParsedDshEntry,
+    (project, session_id, project_path): (&Arc<str>, &Arc<str>, &Arc<str>),
     tz: &JiffTimeZone,
     pricing: PriceTable<'_>,
 ) -> LoadedEntry {
-    let candidates = model_candidates(entry.provider.as_deref(), &entry.model);
-    let candidates: Vec<_> = candidates
-        .iter()
-        .map(|name| {
-            let kind = if *name == entry.model {
-                MatchKind::Fuzzy
-            } else {
-                MatchKind::Exact
-            };
-            (name.as_str(), kind)
-        })
-        .collect();
-    let entry_pricing = EntryPricing {
-        granularity: UsageGranularity::Request,
-        usage: entry.usage,
-        reasoning_tokens: 0,
-        reported_model: Some(&entry.model),
-        candidates: &candidates,
-        stored_cost: None,
-        timestamp: Some(entry.timestamp),
-    };
-    let priced = price_entry_for_provider(entry_pricing, entry.provider.as_deref(), pricing);
-    let cost = priced.cost;
-    let estimated_pricing = priced.estimated;
-    let missing_pricing_model = priced
-        .missing_pricing
-        .then(|| ccusage_core::model_aliases::resolve_model_name(&entry.model).into_owned());
+    let provider = parsed.provider.as_deref();
+    let model = parsed.model.as_ref();
+    let (cost, missing_pricing_model, estimated_pricing) = prices.price_request(
+        (model, provider, None),
+        parsed.usage,
+        0,
+        parsed.timestamp,
+        pricing,
+        &mut |map| {
+            let candidates = model_candidates(provider, model);
+            let candidates: Vec<_> = candidates
+                .iter()
+                .map(|name| {
+                    let kind = if name == model {
+                        MatchKind::Fuzzy
+                    } else {
+                        MatchKind::Exact
+                    };
+                    (name.as_str(), kind)
+                })
+                .collect();
+            match billing_route(provider) {
+                Some(route) => map.resolve_handle_on_route(Some(model), &candidates, route),
+                None => map.resolve_handle(Some(model), &candidates),
+            }
+            .map(|(_, handle)| handle)
+        },
+    );
     LoadedEntry {
-        date: date_at(entry.timestamp, tz),
-        timestamp: entry.timestamp,
-        project: Arc::from("dsh"),
-        session_id: Arc::from(entry.session_id),
-        project_path: entry.cwd.unwrap_or_else(|| Arc::from("DeepSeek Harness")),
+        date: date_at(parsed.timestamp, tz),
+        timestamp: parsed.timestamp,
+        project: Arc::clone(project),
+        session_id: Arc::clone(session_id),
+        project_path: Arc::clone(project_path),
         cost,
-        extra_total_tokens: entry.report_remainder,
+        extra_total_tokens: parsed.report_remainder,
         credits: None,
         message_count: None,
-        model: Some(entry.model),
+        model: Some(model.to_string()),
         usage_limit_reset_time: None,
         missing_pricing_model,
         estimated_pricing,
-        usage: entry.usage,
+        usage: parsed.usage,
         message_id: None,
         version: None,
         recorded_cost: None,
@@ -564,6 +702,43 @@ fn model_candidates(provider: Option<&str>, model: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[derive(Debug, Clone)]
+    pub(super) struct DshUsageEntry {
+        pub(super) timestamp: TimestampMs,
+        pub(super) session_id: String,
+        pub(super) cwd: Option<Arc<str>>,
+        pub(super) seq: Option<i64>,
+        pub(super) provider: Option<String>,
+        pub(super) model: String,
+        pub(super) usage: TokenUsageRaw,
+        pub(super) report_remainder: u64,
+    }
+
+    pub(super) fn dsh_entry_to_loaded(
+        entry: DshUsageEntry,
+        tz: &JiffTimeZone,
+        pricing: PriceTable<'_>,
+    ) -> LoadedEntry {
+        let parsed = ParsedDshEntry {
+            timestamp: entry.timestamp,
+            seq: entry.seq,
+            provider: entry.provider.map(Arc::from),
+            model: Arc::from(entry.model),
+            usage: entry.usage,
+            report_remainder: entry.report_remainder,
+        };
+        let project = Arc::<str>::from("dsh");
+        let session_id = Arc::<str>::from(entry.session_id);
+        let project_path = entry.cwd.unwrap_or_else(|| Arc::from("DeepSeek Harness"));
+        build_loaded_entry(
+            &mut ModelPriceCache::default(),
+            &parsed,
+            (&project, &session_id, &project_path),
+            tz,
+            pricing,
+        )
+    }
+
     fn lines(lines: &[&str]) -> Vec<u8> {
         lines.join("\n").into_bytes()
     }
@@ -578,7 +753,29 @@ mod tests {
         let path = fixture.path("sessions/--p--/fallback/session.v4.jsonl");
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, content).unwrap();
-        let entries = read_session_file(&path, &diagnostics).unwrap();
+        let file = read_session_file(
+            &mut ModelPriceCache::default(),
+            &path,
+            &JiffTimeZone::UTC,
+            PriceTable::Display,
+            &diagnostics,
+        )
+        .unwrap();
+        let entries = file
+            .entries
+            .into_iter()
+            .zip(file.meta)
+            .map(|(entry, meta)| DshUsageEntry {
+                timestamp: entry.timestamp,
+                session_id: entry.session_id.to_string(),
+                cwd: meta.cwd,
+                seq: meta.seq,
+                provider: meta.provider.map(|p| p.to_string()),
+                model: entry.model.unwrap_or_default(),
+                usage: entry.usage,
+                report_remainder: entry.extra_total_tokens,
+            })
+            .collect();
         (entries, diagnostics)
     }
 
@@ -615,6 +812,110 @@ mod tests {
         assert_eq!(entries[1].provider.as_deref(), Some("openrouter"));
         assert_eq!(entries[1].model, "anthropic/claude-sonnet-4.5");
         assert_eq!(entries[1].usage.cache_creation_input_tokens, 20);
+    }
+
+    #[test]
+    fn prefers_response_model_over_router_model_without_mutating_the_route() {
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"sid","createdAt":1}"#,
+            r#"{"type":"request/context","seq":1,"time":2,"data":{"provider":"boundless","model":"auto"}}"#,
+            r#"{"type":"assistant/message","seq":2,"time":3,"data":{"message":{"role":"assistant","source":{"kind":"model","provider":"boundless","model":"auto","replayState":{"response":{"provider":"boundless","model":"auto","responseModel":"deepseek/deepseek-v4.1-flash-1214"}}}},"usage":{"inputTokens":100,"outputTokens":20}}}"#,
+            r#"{"type":"assistant/message","seq":3,"time":4,"data":{"interrupted":true,"message":{"role":"assistant","source":{"replayState":{"response":{"responseModel":"  z-ai/glm-5.3  "}}}},"stream":[{"type":"chunk","chunk":{"type":"usage","usage":{"inputTokens":50,"outputTokens":10}}}]}}"#,
+            r#"{"type":"assistant/message","seq":4,"time":5,"data":{"message":{"role":"assistant","content":[]},"usage":{"inputTokens":30,"outputTokens":5}}}"#,
+        ]));
+
+        let resolved = entries
+            .iter()
+            .map(|entry| (entry.seq, entry.provider.as_deref(), entry.model.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            resolved,
+            [
+                (
+                    Some(2),
+                    Some("boundless"),
+                    "deepseek/deepseek-v4.1-flash-1214"
+                ),
+                (Some(3), Some("boundless"), "z-ai/glm-5.3"),
+                (Some(4), Some("boundless"), "auto"),
+            ]
+        );
+    }
+
+    #[test]
+    fn falls_back_to_route_model_when_response_model_is_blank_or_malformed() {
+        let oversized = "a".repeat(MAX_RESPONSE_MODEL_LEN + 1);
+        let oversized_line = format!(
+            r#"{{"type":"assistant/message","seq":11,"time":12,"data":{{"message":{{"source":{{"replayState":{{"response":{{"responseModel":"{oversized}"}}}}}}}},"usage":{{"inputTokens":10,"outputTokens":1}}}}}}"#
+        );
+        let padded_oversized = format!("{}x", " ".repeat(MAX_RESPONSE_MODEL_LEN));
+        let padded_oversized_line = format!(
+            r#"{{"type":"assistant/message","seq":13,"time":14,"data":{{"message":{{"source":{{"replayState":{{"response":{{"responseModel":"{padded_oversized}"}}}}}}}},"usage":{{"inputTokens":10,"outputTokens":1}}}}}}"#
+        );
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"sid","createdAt":1}"#,
+            r#"{"type":"request/context","seq":1,"time":2,"data":{"provider":"boundless","model":"auto"}}"#,
+            r#"{"type":"assistant/message","seq":2,"time":3,"data":{"message":{"source":{"replayState":{"response":{"responseModel":""}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":3,"time":4,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"   "}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":4,"time":5,"data":{"message":{"source":{"replayState":{"response":{"responseModel":123}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":5,"time":6,"data":{"message":{"source":{"replayState":{"response":"bad"}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":6,"time":7,"data":{"message":{"source":{"replayState":[]}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":7,"time":8,"data":{"message":{"source":42},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":8,"time":9,"data":{"message":"bad","usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":9,"time":10,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"bad\u001b[31mmodel"}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            r#"{"type":"assistant/message","seq":10,"time":11,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"line1\nline2"}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            &oversized_line,
+            r#"{"type":"assistant/message","seq":12,"time":13,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"deepseek/deepseek-v4.1-flash-1214\n"}}}},"usage":{"inputTokens":10,"outputTokens":1}}}"#,
+            &padded_oversized_line,
+        ]));
+
+        assert_eq!(entries.len(), 12);
+        assert!(entries.iter().all(|entry| entry.model == "auto"));
+    }
+
+    #[test]
+    fn uses_response_model_when_no_request_route_preceded_the_message() {
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"sid","createdAt":1}"#,
+            r#"{"type":"assistant/message","seq":1,"time":2,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"deepseek/deepseek-v4.1-flash-1214"}}}},"usage":{"inputTokens":10,"outputTokens":2}}}"#,
+        ]));
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].provider, None);
+        assert_eq!(entries[0].model, "deepseek/deepseek-v4.1-flash-1214");
+    }
+
+    #[test]
+    fn prices_routed_message_by_response_model_instead_of_auto() {
+        ccusage_test_support::install_pricing_snapshots();
+        let mut pricing = ccusage_core::PricingMap::default();
+        pricing.load_json(
+            r#"{
+                "auto": {"input_cost_per_token": 0.85e-6, "output_cost_per_token": 1.55e-6},
+                "deepseek/deepseek-v4.1-flash-1214": {
+                    "litellm_provider": "deepseek",
+                    "input_cost_per_token": 0.12e-6,
+                    "output_cost_per_token": 0.48e-6
+                }
+            }"#,
+        );
+        let entries = parse(&lines(&[
+            r#"{"type":"session","version":4,"id":"sid","createdAt":1794880800000}"#,
+            r#"{"type":"request/context","seq":1,"time":1794880800000,"data":{"provider":"boundless","model":"auto"}}"#,
+            r#"{"type":"assistant/message","seq":2,"time":1794880800000,"data":{"message":{"source":{"replayState":{"response":{"responseModel":"deepseek/deepseek-v4.1-flash-1214"}}}},"usage":{"inputTokens":1000000,"outputTokens":1000000}}}"#,
+        ]));
+
+        let loaded = dsh_entry_to_loaded(
+            entries.into_iter().next().unwrap(),
+            &JiffTimeZone::UTC,
+            PriceTable::Calculate(&pricing),
+        );
+        assert_eq!(
+            loaded.model.as_deref(),
+            Some("deepseek/deepseek-v4.1-flash-1214")
+        );
+        assert!((loaded.cost - 0.60).abs() < 1e-12, "{}", loaded.cost);
+        assert_eq!(loaded.missing_pricing_model, None);
     }
 
     #[test]
@@ -918,10 +1219,71 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn cleared_and_unclosed_seeded_entries_never_reach_price_lookup() {
+        ccusage_test_support::install_pricing_snapshots();
+        let mut pricing = ccusage_core::PricingMap::default();
+        pricing.load_json(r#"{"kept-model":{"input_cost_per_token":1,"output_cost_per_token":2}}"#);
+
+        let fixture = ccusage_test_support::Fixture::new();
+        let forked = fixture.path("sessions/--p--/forked/session.v4.jsonl");
+        std::fs::create_dir_all(forked.parent().unwrap()).unwrap();
+        std::fs::write(
+            &forked,
+            lines(&[
+                r#"{"type":"session","id":"forked","createdAt":1785015039278,"isSeeded":true}"#,
+                r#"{"type":"request/header","seq":1,"time":1785015040000,"data":{"header":{"config":{"model":"cleared-before-end-seed"}}}}"#,
+                r#"{"type":"assistant/message","seq":2,"time":1785015041000,"data":{"usage":{"inputTokens":10,"outputTokens":5}}}"#,
+                r#"{"type":"session/end-seed","seq":3,"time":1785015042000,"data":{"inherited":true}}"#,
+                r#"{"type":"request/header","seq":4,"time":1785015043000,"data":{"header":{"config":{"model":"kept-model"}}}}"#,
+                r#"{"type":"assistant/message","seq":5,"time":1785015044000,"data":{"usage":{"inputTokens":10,"outputTokens":5}}}"#,
+            ]),
+        )
+        .unwrap();
+
+        let mut prices = ModelPriceCache::default();
+        let file = read_session_file(
+            &mut prices,
+            &forked,
+            &JiffTimeZone::UTC,
+            PriceTable::Calculate(&pricing),
+            &Diagnostics::new("dsh"),
+        )
+        .unwrap();
+        assert_eq!(file.entries.len(), 1);
+        assert_eq!(file.entries[0].model.as_deref(), Some("kept-model"));
+        assert_eq!(prices.cached_models(), vec!["kept-model"]);
+
+        let unclosed = fixture.path("sessions/--p--/unclosed/session.v4.jsonl");
+        std::fs::create_dir_all(unclosed.parent().unwrap()).unwrap();
+        std::fs::write(
+            &unclosed,
+            lines(&[
+                r#"{"type":"session","id":"unclosed","createdAt":1785015039278,"isSeeded":true}"#,
+                r#"{"type":"request/header","seq":1,"time":1785015040000,"data":{"header":{"config":{"model":"never-seeded-model"}}}}"#,
+                r#"{"type":"assistant/message","seq":2,"time":1785015041000,"data":{"usage":{"inputTokens":10,"outputTokens":5}}}"#,
+            ]),
+        )
+        .unwrap();
+
+        let mut unclosed_prices = ModelPriceCache::default();
+        let file = read_session_file(
+            &mut unclosed_prices,
+            &unclosed,
+            &JiffTimeZone::UTC,
+            PriceTable::Calculate(&pricing),
+            &Diagnostics::new("dsh"),
+        )
+        .unwrap();
+        assert!(file.entries.is_empty());
+        assert!(unclosed_prices.cached_models().is_empty());
+    }
 }
 
 #[cfg(test)]
 mod pricing_identity_tests {
+    use super::tests::{DshUsageEntry, dsh_entry_to_loaded};
     use super::*;
 
     #[test]

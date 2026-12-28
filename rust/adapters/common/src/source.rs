@@ -8,7 +8,7 @@ use ccusage_core::{
     summary_period,
 };
 
-use crate::{pipeline, rows::SourceRow, timestamps::changed_before};
+use crate::{pipeline, rows::SourceRow, stale::StaleLogs};
 
 pub trait UsageSource: Sync {
     fn id(&self) -> &'static str;
@@ -176,6 +176,7 @@ pub struct SourceOptions<'a> {
     pub pi_agent_dir: Option<&'a str>,
     pub open_claw_path: Option<&'a str>,
     pub codex_speed: CodexSpeed,
+    pub read_overlap: Option<&'a crate::ReadOverlap>,
 }
 
 impl<'a> SourceOptions<'a> {
@@ -186,6 +187,7 @@ impl<'a> SourceOptions<'a> {
             pi_agent_dir: args.options.pi_agent_dir.as_deref(),
             open_claw_path: args.options.open_claw_path.as_deref(),
             codex_speed: args.options.codex_speed,
+            read_overlap: None,
         }
     }
 
@@ -196,6 +198,7 @@ impl<'a> SourceOptions<'a> {
             pi_agent_dir: source.options.pi_agent_dir.as_deref(),
             open_claw_path: source.options.open_claw_path.as_deref(),
             codex_speed: source.options.codex_speed,
+            read_overlap: None,
         })
     }
 }
@@ -294,17 +297,14 @@ pub struct LoadContext<'a> {
 }
 
 impl LoadContext<'_> {
-    // NOTE(2026-11-23, #2531): A log records only timestamps at or before its last change, so one last changed more than a day before a past `--since` holds no usage in the window, the day being a reserve for clocks that disagree. Sources with a log per session skip reading it unless their report keeps whole sessions, and a skipped log still detects the source.
+    pub fn stale_logs(&self) -> StaleLogs<'_> {
+        StaleLogs::new(self.shared, self.window, self.diagnostics)
+    }
+
+    // NOTE(2026-11-23, #2531): A stale log holds no usage in the window, but a report can keep whole sessions. Sources with a log per session skip it only when the report does not.
     pub fn stale_files(&self) -> impl Fn(&Path) -> bool + Sync {
-        let cutoff = self.window.prune_before(self.shared.clock.now().into());
-        let diagnostics = self.diagnostics;
-        move |file: &Path| {
-            let stale = cutoff.is_some_and(|cutoff| changed_before(file, cutoff));
-            if stale {
-                diagnostics.skip_stale();
-            }
-            stale
-        }
+        let logs = self.stale_logs();
+        move |file: &Path| logs.is_stale_file(file)
     }
 }
 

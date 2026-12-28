@@ -1,5 +1,5 @@
 use ccusage_adapter_common::{
-    DiscoverFiles, DiscoveredFile, file_cache::FileCache, read_discovered_files,
+    DiscoverFiles, DiscoveredFile, GroupedRead, file_cache::FileCache, read_discovered_files,
 };
 use ccusage_core::{Diagnostics, PricingMap};
 use std::{
@@ -28,6 +28,7 @@ use dedupe::{CodexDedupe, CodexEventProvenance};
 struct RolloutSources<'a> {
     sources: &'a [&'a paths::CodexUsageSource],
     selection_pool: Option<&'a [paths::CodexUsageFileGroup]>,
+    overlap: Option<GroupedRead<'a>>,
 }
 
 pub(super) fn load_groups_with_diagnostics(
@@ -46,6 +47,7 @@ pub(super) fn load_groups_with_diagnostics(
             diagnostics,
             cache: None,
         },
+        None,
     )
 }
 
@@ -57,6 +59,26 @@ pub(super) fn load_groups_from_sources_with_diagnostics(
     pricing: Option<&PricingMap>,
     diagnostics: &Diagnostics,
 ) -> Result<(BTreeMap<String, CodexGroup>, bool)> {
+    load_groups_with_overlap(
+        sources,
+        shared,
+        kind,
+        start_of_week,
+        pricing,
+        diagnostics,
+        None,
+    )
+}
+
+pub(super) fn load_groups_with_overlap(
+    sources: &[paths::CodexUsageSource],
+    shared: &SharedArgs,
+    kind: AgentReportKind,
+    start_of_week: WeekDay,
+    pricing: Option<&PricingMap>,
+    diagnostics: &Diagnostics,
+    overlap: Option<GroupedRead<'_>>,
+) -> Result<(BTreeMap<String, CodexGroup>, bool)> {
     load_sources(
         sources,
         shared,
@@ -67,6 +89,7 @@ pub(super) fn load_groups_from_sources_with_diagnostics(
             diagnostics,
             cache: FileCache::from_env().as_ref(),
         },
+        overlap,
     )
 }
 
@@ -77,6 +100,7 @@ fn load_sources(
     start_of_week: WeekDay,
     pricing: Option<&PricingMap>,
     reader: parser::RolloutReader<'_>,
+    overlap: Option<GroupedRead<'_>>,
 ) -> Result<(BTreeMap<String, CodexGroup>, bool)> {
     let source_refs = sources.iter().collect::<Vec<_>>();
     let mut discover = |emit: &mut dyn FnMut(usize, PathBuf)| {
@@ -86,6 +110,7 @@ fn load_sources(
         RolloutSources {
             sources: &source_refs,
             selection_pool: None,
+            overlap,
         },
         shared,
         kind,
@@ -153,6 +178,7 @@ pub(super) fn load_groups_from_file_selection(
         RolloutSources {
             sources: &sources,
             selection_pool: (filtered || has_date_bounds(shared)).then_some(file_groups),
+            overlap: None,
         },
         shared,
         kind,
@@ -177,6 +203,7 @@ fn aggregate_discovered(
     RolloutSources {
         sources,
         selection_pool,
+        overlap,
     }: RolloutSources<'_>,
     shared: &SharedArgs,
     kind: AgentReportKind,
@@ -192,13 +219,21 @@ fn aggregate_discovered(
         None => paths::CodexFileEligibility::from_shared(shared),
     };
     let histories = Mutex::new(replay::ReplayHistories::default());
-    let mut loaded = read_discovered_files(shared.single_thread, discover, |file| {
+    let deferred = parser::DeferredForks::default();
+    let cost = |group: usize, path: &Path| {
+        if eligibility
+            .is_some_and(|filter| filter.path_decision(sources[group].dir(), path) != Some(true))
+        {
+            return None;
+        }
+        super::reader::large_rollout_cost(path, ccusage_core::profiler::metadata(path).ok()?.len())
+    };
+    let mut loaded = read_discovered_files(shared.single_thread, overlap, discover, cost, |file| {
         let source = sources[file.group];
         eligibility
             .is_none_or(|filter| filter.contains_file(source.dir(), &file.path))
             .then(|| -> Result<_> {
-                let mut metadata =
-                    fold_rollout(&seen, None, source, &file.path, file.index, reader)?;
+                let mut metadata = fold_rollout(&seen, None, source, file, reader, &deferred)?;
                 if let Some(meta) = &mut metadata {
                     histories
                         .lock()
@@ -286,9 +321,9 @@ fn aggregate_discovered(
                     &seen,
                     Some(&replay),
                     sources[file.group],
-                    &file.path,
-                    file.index,
+                    file,
                     reader,
+                    &deferred,
                 )
                 .map(|_| ())
             },
@@ -300,7 +335,7 @@ fn aggregate_discovered(
         let mut has_lineage = false;
         for (file, result) in loaded {
             match result? {
-                None => excluded.push((file.path, sources[file.group].dir())),
+                None => excluded.push(file),
                 Some(metadata) => {
                     has_lineage |= metadata
                         .as_ref()
@@ -309,6 +344,11 @@ fn aggregate_discovered(
             }
         }
         if has_lineage && !excluded.is_empty() {
+            excluded.sort_unstable_by_key(|file| file.index);
+            let excluded = excluded
+                .into_iter()
+                .map(|file| (file.path, sources[file.group].dir()))
+                .collect::<Vec<_>>();
             seen.record_lineage_edges(&replay::read_lineage_edges(
                 &excluded,
                 shared.single_thread,
@@ -323,10 +363,12 @@ fn fold_rollout(
     seen: &CodexDedupe<'_>,
     replay: Option<&CodexReplayPlan>,
     source: &paths::CodexUsageSource,
-    path: &Path,
-    index: usize,
+    file: &DiscoveredFile,
     reader: parser::RolloutReader<'_>,
+    deferred: &parser::DeferredForks,
 ) -> Result<Option<CodexSessionMetadata>> {
+    let path = &file.path;
+    let index = file.index;
     let mut provenance = CodexEventProvenance::new(index, source.configured_tier);
     let mut result = Ok(());
     let mut visit = |event: CodexTokenUsageEvent| {
@@ -346,13 +388,20 @@ fn fold_rollout(
             replay.fork_replay(path),
             &mut visit,
             reader,
+            deferred.file(index),
         )
     } else {
-        parser::visit_codex_session_file_unless_fork(source.dir(), path, &mut visit, reader)
+        parser::visit_codex_session_file_unless_fork(
+            source.dir(),
+            path,
+            &mut visit,
+            reader,
+            deferred.file(index),
+        )
     };
     result?;
     if let Some(metadata) = &metadata {
-        seen.record_lineage(&provenance, metadata)?;
+        seen.record_lineage(&provenance, metadata, replay.is_some())?;
     }
     Ok(metadata.filter(|_| replay.is_none()))
 }

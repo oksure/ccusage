@@ -125,25 +125,130 @@ struct CodexResponseUsage {
     attribution: CodexAttribution,
 }
 
+#[derive(PartialEq, Eq)]
+enum RecordedKey {
+    Inline {
+        timestamp: crate::TimestampMs,
+        model: StringId,
+        input: u32,
+        read: u32,
+        written: u32,
+        output: u32,
+        reasoning: u32,
+        total: u32,
+    },
+    Full(Box<CodexUsageKey>),
+}
+
+impl RecordedKey {
+    fn new(key: CodexUsageKey) -> Self {
+        let usage = key.usage;
+        match (
+            key.occurrence,
+            u32::try_from(usage.input_tokens),
+            u32::try_from(usage.cached_input_tokens),
+            u32::try_from(usage.cache_creation_tokens),
+            u32::try_from(usage.output_tokens),
+            u32::try_from(usage.reasoning_output_tokens),
+            u32::try_from(usage.total_tokens),
+        ) {
+            (0, Ok(input), Ok(read), Ok(written), Ok(output), Ok(reasoning), Ok(total)) => {
+                Self::Inline {
+                    timestamp: key.timestamp,
+                    model: key.model,
+                    input,
+                    read,
+                    written,
+                    output,
+                    reasoning,
+                    total,
+                }
+            }
+            _ => Self::Full(Box::new(key)),
+        }
+    }
+
+    fn signature(&self) -> CodexUsageKey {
+        match *self {
+            Self::Inline {
+                timestamp,
+                model,
+                input,
+                read,
+                written,
+                output,
+                reasoning,
+                total,
+            } => CodexUsageKey {
+                timestamp,
+                model,
+                usage: crate::CodexRawUsage {
+                    input_tokens: u64::from(input),
+                    cached_input_tokens: u64::from(read),
+                    cache_creation_tokens: u64::from(written),
+                    output_tokens: u64::from(output),
+                    reasoning_output_tokens: u64::from(reasoning),
+                    total_tokens: u64::from(total),
+                },
+                occurrence: 0,
+            },
+            Self::Full(ref values) => **values,
+        }
+    }
+}
+
+// NOTE(2026-12-27): Shards drain in hash order. Keep the original signature's hash so pricing batches split at the same overflows.
+impl Hash for RecordedKey {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.signature().hash(h)
+    }
+}
+
 struct CodexRecordedUsage {
     id: Arc<str>,
     attribution: CodexAttribution,
 }
 
 const _: () = assert!(size_of::<CodexAttribution>() == 40);
-const _: () = assert!(size_of::<(CodexUsageKey, SmallVec<[CodexRecordedUsage; 1]>)>() == 128);
+const _: () = assert!(size_of::<(RecordedKey, SmallVec<[CodexRecordedUsage; 1]>)>() == 104);
+
+// NOTE(2026-12-28): A serial scan sees the selected files, then missing ancestors, then fork events. Copies can disagree, so keep the first parent and last thread in that order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LineageOrder {
+    Discovery(u32),
+    Ancestors,
+    Replay(u32),
+}
 
 #[derive(Default)]
 struct CodexLineage {
-    threads: FxHashMap<StringId, CompactString>,
-    parents: FxHashMap<CompactString, CompactString>,
+    threads: FxHashMap<StringId, (LineageOrder, CompactString)>,
+    parents: FxHashMap<CompactString, (LineageOrder, CompactString)>,
 }
 
 impl CodexLineage {
-    fn add_parent(&mut self, thread: &str, parent: &str) {
-        self.parents
+    fn add_thread(&mut self, index: LineageOrder, session: StringId, thread: &str) {
+        let entry = self
+            .threads
+            .entry(session)
+            .or_insert_with(|| (index, CompactString::new(thread)));
+        if index > entry.0 {
+            *entry = (index, CompactString::new(thread));
+        }
+    }
+
+    fn add_parent(&mut self, index: LineageOrder, thread: &str, parent: &str) {
+        let entry = self
+            .parents
             .entry(CompactString::new(thread))
-            .or_insert_with(|| CompactString::new(parent));
+            .or_insert_with(|| (index, CompactString::new(parent)));
+        if index < entry.0 {
+            *entry = (index, CompactString::new(parent));
+        }
+    }
+
+    fn parent(&self, thread: &CompactString) -> Option<&CompactString> {
+        self.parents.get(thread).map(|(_, parent)| parent)
     }
 
     // NOTE(2026-11-20, #2208): A fork and its ancestors each send their own requests after the fork, while unrelated sessions with the same recordless usage hold copies of one request. Matches at the same fork depth never descend from one another, so each depth counts once.
@@ -155,19 +260,19 @@ impl CodexLineage {
         let parents = sessions
             .iter()
             .map(|session| {
-                let thread = self.threads.get(session)?;
+                let (_, thread) = self.threads.get(session)?;
                 participants.insert(thread);
-                self.parents.get(thread)
+                self.parent(thread)
             })
             .collect::<Vec<_>>();
         participants.extend(
             related
                 .iter()
-                .filter_map(|session| self.threads.get(session)),
+                .filter_map(|session| self.threads.get(session).map(|(_, thread)| thread)),
         );
         let depths = fold_parents(
             parents.iter().copied().flatten(),
-            |thread| self.parents.get(thread),
+            |thread| self.parent(thread),
             |thread, depth| depth.unwrap_or(0) + usize::from(participants.contains(thread)),
             |cycle| {
                 cycle
@@ -220,7 +325,7 @@ impl CodexLineage {
 struct CodexDedupeMap {
     usage: FxHashMap<CodexUsageKey, CodexAttribution>,
     responses: FxHashMap<CompactString, CodexResponseUsage>,
-    recorded: FxHashMap<CodexUsageKey, SmallVec<[CodexRecordedUsage; 1]>>,
+    recorded: FxHashMap<RecordedKey, SmallVec<[CodexRecordedUsage; 1]>>,
     other_sessions: FxHashMap<CodexUsageKey, Vec<CodexAttribution>>,
     copy_indexes: FxHashMap<CodexUsageKey, FxHashMap<StringId, usize>>,
 }
@@ -273,10 +378,11 @@ impl CodexDedupeMap {
         drop(copy_indexes);
         let mut pairing_sessions = FxHashMap::<CodexUsageKey, Vec<StringId>>::default();
         // NOTE(2026-11-20, #2366): A recordless occurrence can only be a copy of a named request at the same fork depth. A fork's own request that shares a signature with an ancestor's recorded request is a separate request.
-        for (&signature, requests) in &mut recorded {
+        for (packed, requests) in &mut recorded {
             if usage.is_empty() {
                 break;
             }
+            let signature = packed.signature();
             let mut recordless = Vec::new();
             let mut stand_in = signature;
             while let Some(item) = usage.get(&stand_in) {
@@ -390,7 +496,8 @@ impl CodexDedupeMap {
                     .map(|attribution| (key, attribution)),
             );
         }
-        let named = recorded.into_iter().flat_map(|(signature, requests)| {
+        let named = recorded.into_iter().flat_map(|(packed, requests)| {
+            let signature = packed.signature();
             requests
                 .into_iter()
                 .map(move |request| (signature, request.attribution))
@@ -524,7 +631,7 @@ impl<'a> CodexDedupe<'a> {
                 .lock()
                 .map_err(|_| crate::cli_error("codex dedupe poisoned"))?;
             if let Some(id) = &event.record_response_id {
-                let requests = shard.recorded.entry(key).or_default();
+                let requests = shard.recorded.entry(RecordedKey::new(key)).or_default();
                 if let Some(request) = requests.iter_mut().find(|request| request.id == *id) {
                     request.attribution.merge(attribution);
                 } else {
@@ -544,6 +651,7 @@ impl<'a> CodexDedupe<'a> {
         &self,
         provenance: &CodexEventProvenance,
         metadata: &CodexSessionMetadata,
+        replay: bool,
     ) -> Result<()> {
         let Some(thread) = metadata.session_id() else {
             return Ok(());
@@ -552,11 +660,16 @@ impl<'a> CodexDedupe<'a> {
             .lineage
             .lock()
             .map_err(|_| crate::cli_error("codex lineage poisoned"))?;
+        let order = if replay {
+            LineageOrder::Replay(provenance.file_index)
+        } else {
+            LineageOrder::Discovery(provenance.file_index)
+        };
         if let Some(session) = provenance.session {
-            lineage.threads.insert(session, CompactString::new(thread));
+            lineage.add_thread(order, session, thread);
         }
         if let Some(parent) = metadata.lineage_parent_id() {
-            lineage.add_parent(thread, parent);
+            lineage.add_parent(order, thread, parent);
         }
         Ok(())
     }
@@ -567,7 +680,7 @@ impl<'a> CodexDedupe<'a> {
             .lock()
             .map_err(|_| crate::cli_error("codex lineage poisoned"))?;
         for (thread, parent) in edges {
-            lineage.add_parent(thread, parent);
+            lineage.add_parent(LineageOrder::Ancestors, thread, parent);
         }
         Ok(())
     }

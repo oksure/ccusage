@@ -15,10 +15,13 @@ use super::{
 };
 
 pub(crate) fn load_entries(cx: &LoadContext<'_>) -> Result<Vec<LoadedEntry>> {
-    let db_paths: Vec<PathBuf> = paths(cx.diagnostics, cx.shared.debug)
+    let mut db_paths: Vec<PathBuf> = paths(cx.diagnostics, cx.shared.debug)
         .iter()
         .filter_map(|path| db_path(path))
         .collect();
+    // NOTE(2026-12-28): The first database wins a message ID. Skip databases only when all of them are stale.
+    cx.stale_logs()
+        .retain_database_groups(&mut db_paths, |_| ());
     let pricing = cx.pricing.table(cx.shared.mode);
     let loaded = load_entries_from_databases(&db_paths, cx, pricing);
     let mut entries = dedupe_first_wins(loaded, |(id, _)| id.clone())
@@ -43,7 +46,7 @@ fn load_entries_from_databases(
                 .prepare("SELECT id, session_id, data FROM message")
                 .map_err(|error| UnitError::sqlite(SqliteStage::Setup, error.code))
         },
-        |statement, db_path, row_number| {
+        |statement, db_path, row_number, diagnostics| {
             let row = statement
                 .read::<String, _>(0)
                 .and_then(|row_id| {
@@ -64,7 +67,7 @@ fn load_entries_from_databases(
                 db_path,
                 row_number,
                 None,
-                cx.diagnostics,
+                diagnostics,
                 Some(|value| {
                     value.get("role").and_then(serde_json::Value::as_str) == Some("assistant")
                         && value.get("tokens").is_some()

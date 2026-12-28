@@ -4,7 +4,7 @@ use serde_json::json;
 fn cache_round_trip_preserves_every_usage_field_and_both_response_kinds() {
     use super::{
         CodexRawUsage, CodexReplayFilter, CodexServiceTier, CodexSessionMetadata,
-        CodexTokenUsageEvent, Recording, Rollout,
+        CodexTokenUsageEvent, ParentUsage, Recording, Rollout,
     };
 
     let activity = "2026-09-01T00:00:10.123+01:00";
@@ -70,7 +70,7 @@ fn cache_round_trip_preserves_every_usage_field_and_both_response_kinds() {
     let missing = decoded.replay(
         "session",
         &mut metadata,
-        true,
+        Some(ParentUsage::default()),
         &mut history,
         &mut CodexReplayFilter::new(None),
         &mut |event| actual.push(event),
@@ -98,6 +98,193 @@ fn only_matching_fork_markers_can_be_replayed() {
     assert!(!matches_replay(true, Some("child"), false, None));
     assert!(!matches_replay(false, Some("child"), false, replay));
     assert!(matches_replay(false, Some("child"), false, None));
+}
+
+#[cfg(unix)]
+mod deferred {
+    use std::{fs, path::Path};
+
+    use ccusage_core::{Diagnostics, SkipKind};
+    use ccusage_test_support::Fixture;
+    use serde_json::json;
+
+    use super::super::{CodexForkReplay, DeferredForks, REPORT_BYTES};
+    use crate::{
+        parser::{
+            RolloutReader, visit_codex_session_file_unless_fork,
+            visit_codex_session_file_with_metadata,
+        },
+        test_support::token_count_line,
+    };
+
+    fn write_child(path: &Path, input: u64, more: &str) {
+        let count = |second, tokens| {
+            token_count_line(
+                &format!("2026-09-01T00:00:{second:02}Z"),
+                "gpt-5",
+                json!({"input_tokens":tokens, "total_tokens":tokens}),
+            )
+        };
+        let mut events = [
+            r#"{"type":"session_meta","payload":{"id":"child","forked_from_id":"parent"}}"#
+                .to_owned(),
+            count(1, 13),
+            r#"{"type":"token_usage_record","payload":{"thread_id":"parent"}}"#.to_owned(),
+            count(2, 7),
+            r#"{"type":"token_usage_record","payload":{"thread_id":"child"}}"#.to_owned(),
+            count(3, input),
+        ]
+        .join("\n");
+        events.push('\n');
+        events.push_str(more);
+        fs::write(
+            path,
+            zstd::stream::encode_all(events.as_bytes(), 1).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn discover(path: &Path, forks: &DeferredForks, diagnostics: &Diagnostics) {
+        let meta = visit_codex_session_file_unless_fork(
+            path.parent().unwrap(),
+            path,
+            |_| panic!("a fork emitted usage before parent selection"),
+            RolloutReader {
+                diagnostics,
+                cache: None,
+            },
+            forks.file(7),
+        )
+        .unwrap();
+        assert!(meta.is_fork());
+        assert!(diagnostics.is_empty());
+    }
+
+    fn resolve(path: &Path, forks: &DeferredForks, diagnostics: &Diagnostics) -> Vec<u64> {
+        let mut tokens = Vec::new();
+        let fork = CodexForkReplay {
+            parent_usage: &[],
+            missing_parent: Some("parent"),
+            child_id: Some("child"),
+            ends_at_usage_record: false,
+        };
+        visit_codex_session_file_with_metadata(
+            path.parent().unwrap(),
+            path,
+            Some(fork),
+            |event| {
+                assert_eq!(event.session_id, "child");
+                tokens.push(event.input_tokens);
+            },
+            RolloutReader {
+                diagnostics,
+                cache: None,
+            },
+            forks.file(7),
+        )
+        .unwrap();
+        tokens
+    }
+
+    #[test]
+    fn fork_recording_rejects_an_oversized_marker_before_copying_it() {
+        use super::super::{CodexOwnershipMarker, FORK_BYTES, Recording};
+
+        let oversized = "x".repeat(FORK_BYTES);
+        let mut recording = Recording::for_fork();
+        recording.marker(CodexOwnershipMarker::UsageRecord, Some(&oversized));
+        assert!(recording.too_large());
+        assert_eq!(recording.records.capacity(), 0);
+
+        let mut persistent = Recording::default();
+        persistent.marker(CodexOwnershipMarker::UsageRecord, Some(&oversized));
+        assert_eq!(persistent.records.len(), 1);
+    }
+
+    #[test]
+    fn concurrent_reservations_are_bounded_and_cancelled_on_drop() {
+        use super::super::FORK_BYTES;
+
+        let forks = DeferredForks::default();
+        let pending: Vec<_> = (0..REPORT_BYTES / FORK_BYTES)
+            .map(|i| forks.file(i).reserve(42).unwrap())
+            .collect();
+        assert!(forks.file(20).reserve(42).is_none());
+        drop(pending);
+        assert_eq!(forks.lock().bytes, 0);
+        assert!(forks.file(20).reserve(42).is_some());
+    }
+
+    #[test]
+    fn highly_compressible_forks_fall_back_without_losing_later_events() {
+        let fixture = Fixture::new();
+        let path = fixture.path("child.jsonl.zst");
+        let mut extra = format!("{{\"padding\":\"{}\"}}\n", "a".repeat(8 << 20));
+        extra.push_str(&token_count_line(
+            "2026-09-01T00:00:04Z",
+            "gpt-5",
+            json!({"input_tokens":29, "total_tokens":29}),
+        ));
+        write_child(&path, 17, &extra);
+        let forks = DeferredForks::default();
+        let diagnostics = Diagnostics::new("codex");
+        discover(&path, &forks, &diagnostics);
+        assert!(forks.lock().files.is_empty());
+        assert_eq!(forks.lock().bytes, 0);
+        assert_eq!(resolve(&path, &forks, &diagnostics), [13, 17, 29]);
+        assert_eq!(diagnostics.skipped(SkipKind::MissingForkParent), 1);
+    }
+
+    #[test]
+    fn discovery_defers_markers_and_missing_parent_warnings_until_replay() {
+        let fixture = Fixture::new();
+        let path = fixture.path("child.jsonl.zst");
+        write_child(&path, 17, "");
+        let forks = DeferredForks::default();
+        let diagnostics = Diagnostics::new("codex");
+        discover(&path, &forks, &diagnostics);
+        assert_eq!(forks.lock().files.len(), 1);
+        assert_eq!(resolve(&path, &forks, &diagnostics), [13, 17]);
+        assert_eq!(diagnostics.skipped(SkipKind::MissingForkParent), 1);
+        assert!(forks.lock().files.is_empty());
+    }
+
+    #[test]
+    fn discovery_does_not_publish_partial_events_or_repeat_diagnostics() {
+        let fixture = Fixture::new();
+        let path = fixture.path("child.jsonl.zst");
+        let marker = "{\"type\":\"token_usage_record\",\"payload\":{\"thread_id\":\"child\"}}\n";
+        let bad = "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"usage\":\n";
+        for (extra, invalid) in [(bad.to_owned(), 1), (marker.repeat(16_384), 0)] {
+            write_child(&path, 17, &extra);
+            let forks = DeferredForks::default();
+            let diagnostics = Diagnostics::new("codex");
+            discover(&path, &forks, &diagnostics);
+            assert!(forks.lock().files.is_empty());
+            assert_eq!(resolve(&path, &forks, &diagnostics), [13, 17]);
+            assert_eq!(diagnostics.skipped(SkipKind::InvalidData), invalid);
+            assert_eq!(diagnostics.skipped(SkipKind::MissingForkParent), 1);
+        }
+    }
+
+    #[test]
+    fn changed_or_unretained_forks_are_read_from_source() {
+        let fixture = Fixture::new();
+        let path = fixture.path("child.jsonl.zst");
+        for full in [false, true] {
+            write_child(&path, 17, "");
+            let forks = DeferredForks::default();
+            let diagnostics = Diagnostics::new("codex");
+            if full {
+                forks.lock().bytes = REPORT_BYTES;
+            }
+            discover(&path, &forks, &diagnostics);
+            assert_eq!(forks.lock().files.is_empty(), full);
+            write_child(&path, 31_337, "{}\n");
+            assert_eq!(resolve(&path, &forks, &diagnostics), [13, 31_337]);
+            assert_eq!(diagnostics.skipped(SkipKind::MissingForkParent), 1);
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -167,7 +354,7 @@ mod persisted {
             assert_eq!(child_tokens(&dir, true), 17);
             let cache = FileCache::from_env().unwrap();
             for path in [&child, &parent_path] {
-                assert!(matches!(Lookup::open(Some(&cache), path), Lookup::Hit(_)));
+                assert!(matches!(Lookup::open(Some(&cache), path), Lookup::Hit(..)));
             }
             let payload = cache
                 .entry(&parent_path, SCHEMA)
@@ -180,6 +367,82 @@ mod persisted {
             assert_eq!(child_tokens(&dir, true), 30);
             fs::remove_file(parent_path).unwrap();
             assert_eq!(child_tokens(&dir, false), 30);
+        });
+    }
+
+    #[test]
+    fn warm_large_parent_survives_eviction_of_ordinary_rollouts() {
+        use crate::{
+            parser::{DeferredForks, RolloutReader, visit_codex_session_file_unless_fork},
+            replay::{CodexSessionMetadata, ParentUsage, ReplayHistories},
+        };
+        use std::io::Write;
+
+        let fixture = Fixture::new();
+        let dir = fixture.create_dir_all("sessions");
+        let parent = write_archive(
+            &dir,
+            "parent",
+            &[
+                r#"{"type":"session_meta","payload":{"id":"parent"}}"#,
+                &count(2, 13),
+            ]
+            .join("\n"),
+        );
+        let mut archive = fs::OpenOptions::new().append(true).open(&parent).unwrap();
+        let padding = 16_u32 << 20;
+        archive.write_all(&0x184D_2A5F_u32.to_le_bytes()).unwrap();
+        archive.write_all(&padding.to_le_bytes()).unwrap();
+        archive
+            .set_len(archive.metadata().unwrap().len() + u64::from(padding))
+            .unwrap();
+        drop(archive);
+        let index = fixture.create_dir_all("index").canonicalize().unwrap();
+        Environment::with_var("CCUSAGE_INDEX_DIR", index).run(|| {
+            let cache = FileCache::from_env().unwrap();
+            let diagnostics = ccusage_core::Diagnostics::new("codex");
+            let load = || {
+                visit_codex_session_file_unless_fork(
+                    &dir,
+                    &parent,
+                    |_| {},
+                    RolloutReader {
+                        diagnostics: &diagnostics,
+                        cache: Some(&cache),
+                    },
+                    DeferredForks::default().file(0),
+                )
+                .unwrap()
+            };
+            let cold = load();
+            assert!(matches!(
+                Lookup::open(Some(&cache), &parent),
+                Lookup::Hit(..)
+            ));
+            for mut meta in [cold, load()] {
+                let mut histories = ReplayHistories::default();
+                histories.observe(0, &mut meta);
+                let mut other = ParentUsage::default();
+                other
+                    .compactions
+                    .insert("x".repeat(4 << 20), crate::TimestampMs::UNIX_EPOCH);
+                histories.observe(
+                    1,
+                    &mut CodexSessionMetadata {
+                        session_id: Some("other".into()),
+                        history: Some(Box::new(other)),
+                        ..Default::default()
+                    },
+                );
+                histories.observe(
+                    2,
+                    &mut CodexSessionMetadata {
+                        parent_id: Some("parent".into()),
+                        ..Default::default()
+                    },
+                );
+                assert!(histories.finish().contains_key(&0));
+            }
         });
     }
 
@@ -216,7 +479,7 @@ mod persisted {
             let cache = FileCache::from_env().unwrap();
             assert!(matches!(
                 Lookup::open(Some(&cache), &parent),
-                Lookup::Hit(_)
+                Lookup::Hit(..)
             ));
             assert!(matches!(Lookup::open(Some(&cache), &plain), Lookup::Direct));
             assert_eq!(load(), 17);
@@ -243,7 +506,7 @@ mod persisted {
             assert_eq!(groups["exec"].input_tokens, 12);
             let cache = FileCache::from_env().unwrap();
             for path in [&torn_path, &headless] {
-                assert!(!matches!(Lookup::open(Some(&cache), path), Lookup::Hit(_)));
+                assert!(!matches!(Lookup::open(Some(&cache), path), Lookup::Hit(..)));
             }
         });
     }

@@ -28,7 +28,9 @@ WHERE model_config_json IS NOT NULL
 pub(crate) fn load_entries_with_context(cx: &LoadContext<'_>) -> Result<Vec<LoadedEntry>> {
     let pricing = cx.pricing.table(cx.shared.mode);
     let tz = cx.window.timezone();
-    let db_paths = goose_db_paths(cx.shared.debug)?;
+    let mut db_paths = goose_db_paths(cx.shared.debug)?;
+    cx.stale_logs()
+        .retain_database_groups(&mut db_paths, PathBuf::clone);
     let mut entries = load_entries_from_dbs(
         &db_paths,
         cx.shared.single_thread,
@@ -56,7 +58,7 @@ fn load_entries_from_dbs(
                 .prepare(GOOSE_SESSION_QUERY)
                 .map_err(|error| UnitError::sqlite(SqliteStage::Setup, error.code))
         },
-        |statement, _, _| {
+        |statement, _, _, _| {
             row_to_entry(statement, tz, pricing)
                 .map_err(|rejection| UnitError::new(rejection.kind(), rejection.detail()))
         },
