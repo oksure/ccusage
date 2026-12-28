@@ -542,9 +542,16 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: echo "$RESULTS"
-      - name: Fail when a job failed or was cancelled
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        run: exit 1
+      - name: Fail unless every job succeeded or was skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::job result '$result' is not success or skipped"; exit 1 ;;
+            esac
+          done
 
   # NOTE(2026-11-10, #2062): Dispatch check runs do not attach to the release PR. Post a commit status on the same SHA to satisfy the required ci gate.
   release-dispatch-status-pending:
