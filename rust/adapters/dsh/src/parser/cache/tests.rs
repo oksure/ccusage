@@ -1,6 +1,9 @@
 use super::Snapshot;
 use crate::Diagnostics;
+use ccusage_adapter_common::billing::ModelPriceCache;
+use ccusage_core::cost::PriceTable;
 use ccusage_test_support::{Environment, fs_fixture};
+use jiff::tz::TimeZone as JiffTimeZone;
 use std::{
     fs,
     io::Write,
@@ -32,11 +35,30 @@ fn roundtrip_raw_counts_and_reject_changes() {
         let diagnostics = Diagnostics::new("dsh");
         let open = || Snapshot::open(&log).unwrap();
         let path = cache.join(open().name);
-        let entries = open().read(&log, &diagnostics).unwrap();
-        assert_eq!(entries.len(), 1);
-        let cached = open().restore(&log, &diagnostics).unwrap();
-        assert_eq!(format!("{entries:?}"), format!("{cached:?}"));
-        assert_eq!(cached[0].report_remainder, 2);
+        let entries = open()
+            .read(
+                &mut ModelPriceCache::default(),
+                &log,
+                &JiffTimeZone::UTC,
+                PriceTable::Display,
+                &diagnostics,
+            )
+            .unwrap();
+        assert_eq!(entries.entries.len(), 1);
+        let cached = open()
+            .restore(
+                &mut ModelPriceCache::default(),
+                &log,
+                &JiffTimeZone::UTC,
+                PriceTable::Display,
+                &diagnostics,
+            )
+            .unwrap();
+        assert_eq!(
+            format!("{:?}", entries.entries),
+            format!("{:?}", cached.entries)
+        );
+        assert_eq!(cached.entries[0].extra_total_tokens, 2);
         let bytes = fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("private"));
         assert_eq!(
@@ -44,8 +66,31 @@ fn roundtrip_raw_counts_and_reject_changes() {
             0o600
         );
         fs::write(&path, b"corrupt").unwrap();
-        assert!(open().restore(&log, &diagnostics).is_none());
-        assert_eq!(open().read(&log, &diagnostics).unwrap().len(), 1);
+        assert!(
+            open()
+                .restore(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .is_none()
+        );
+        assert_eq!(
+            open()
+                .read(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .unwrap()
+                .entries
+                .len(),
+            1
+        );
         let old = fs::metadata(&log).unwrap().modified().unwrap();
         let mut changed = original.clone();
         changed[500] = 1;
@@ -56,7 +101,17 @@ fn roundtrip_raw_counts_and_reject_changes() {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        assert!(open().restore(&log, &diagnostics).is_none());
+        assert!(
+            open()
+                .restore(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .is_none()
+        );
         fs::write(&log, original).unwrap();
         let more = zstd::stream::encode_all(
             format!("{}\n", EVENT.replace("\"seq\":9", "\"seq\":10")).as_bytes(),
@@ -69,8 +124,34 @@ fn roundtrip_raw_counts_and_reject_changes() {
             .unwrap()
             .write_all(&more)
             .unwrap();
-        assert_eq!(open().read(&log, &diagnostics).unwrap().len(), 2);
-        assert_eq!(open().restore(&log, &diagnostics).unwrap().len(), 2);
+        assert_eq!(
+            open()
+                .read(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
+        assert_eq!(
+            open()
+                .restore(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
         assert!(diagnostics.is_empty());
         fs::OpenOptions::new()
             .append(true)
@@ -79,10 +160,33 @@ fn roundtrip_raw_counts_and_reject_changes() {
             .write_all(&more[..more.len() / 2])
             .unwrap();
         let before = fs::read(&path).unwrap();
-        assert_eq!(open().read(&log, &diagnostics).unwrap().len(), 2);
+        assert_eq!(
+            open()
+                .read(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
         assert!(!diagnostics.is_empty());
         assert_eq!(before, fs::read(&path).unwrap());
-        assert!(open().restore(&log, &diagnostics).is_none());
+        assert!(
+            open()
+                .restore(
+                    &mut ModelPriceCache::default(),
+                    &log,
+                    &JiffTimeZone::UTC,
+                    PriceTable::Display,
+                    &diagnostics
+                )
+                .is_none()
+        );
     });
 }
 

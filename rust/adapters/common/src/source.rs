@@ -1,14 +1,13 @@
 use std::{path::Path, sync::OnceLock};
 
-use serde_json::Value;
-
 use ccusage_core::{
     Diagnostics, LoadedEntry, PricingMap, ReportWindow, Result, UsageSummary,
     cli::{AgentCommandArgs, AgentReportKind, CodexSpeed, SharedArgs, SourceArgs},
+    output::ReportJson,
     summary_period,
 };
 
-use crate::{pipeline, rows::SourceRow, timestamps::changed_before};
+use crate::{pipeline, rows::SourceRow, stale::StaleLogs};
 
 pub trait UsageSource: Sync {
     fn id(&self) -> &'static str;
@@ -297,17 +296,14 @@ pub struct LoadContext<'a> {
 }
 
 impl LoadContext<'_> {
-    // NOTE(2026-11-23, #2531): A log records only timestamps at or before its last change, so one last changed more than a day before a past `--since` holds no usage in the window, the day being a reserve for clocks that disagree. Sources with a log per session skip reading it unless their report keeps whole sessions, and a skipped log still detects the source.
+    pub fn stale_logs(&self) -> StaleLogs<'_> {
+        StaleLogs::new(self.shared, self.window, self.diagnostics)
+    }
+
+    // NOTE(2026-11-23, #2531): A stale log holds no usage in the window, but a report can keep whole sessions. Sources with a log per session skip it only when the report does not.
     pub fn stale_files(&self) -> impl Fn(&Path) -> bool + Sync {
-        let cutoff = self.window.prune_before(self.shared.clock.now().into());
-        let diagnostics = self.diagnostics;
-        move |file: &Path| {
-            let stale = cutoff.is_some_and(|cutoff| changed_before(file, cutoff));
-            if stale {
-                diagnostics.skip_stale();
-            }
-            stale
-        }
+        let logs = self.stale_logs();
+        move |file: &Path| logs.is_stale_file(file)
     }
 }
 
@@ -332,12 +328,23 @@ pub trait EntrySource: Sync {
         summary_period(row)
     }
 
-    fn report_json(&self, rows: &[UsageSummary], kind: AgentReportKind) -> Value {
-        crate::report::report_json(
+    fn report(&self, rows: Vec<UsageSummary>, kind: AgentReportKind) -> ReportJson {
+        crate::report::for_output(
             rows,
             kind,
             self.descriptor().session == SessionShape::WithActivity,
         )
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    fn report_json(&self, rows: &[UsageSummary], kind: AgentReportKind) -> serde_json::Value {
+        let args = SharedArgs {
+            json: true,
+            ..SharedArgs::default()
+        };
+        let output = ccusage_core::json_output(&args).expect("JSON output requested");
+        serde_json::to_value(output.prepare(self.report(rows.to_vec(), kind)))
+            .expect("convert the focused report to a JSON value")
     }
 
     fn print_table(

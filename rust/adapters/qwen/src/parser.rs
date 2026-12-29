@@ -1,15 +1,16 @@
 use ccusage_core::cost::PriceTable;
-use ccusage_core::{
-    cost::{EntryPricing, UsageGranularity, price_entry},
-    pricing::MatchKind,
+use ccusage_core::pricing::MatchKind;
+use std::{
+    hash::{Hash, Hasher},
+    path::Path,
+    sync::{Arc, OnceLock},
 };
-use std::{path::Path, sync::Arc};
 
 use jiff::tz::TimeZone as JiffTimeZone;
 use serde::Deserialize;
 use serde_json::Value;
 
-use ccusage_adapter_common::{jsonl, units::UnitError};
+use ccusage_adapter_common::{billing::ModelPriceCache, jsonl, units::UnitError};
 
 use super::paths;
 use crate::{
@@ -70,19 +71,31 @@ where
 }
 
 pub(super) fn read_chat_file(
+    prices: &mut ModelPriceCache,
     file: &Path,
     tz: &JiffTimeZone,
     pricing: PriceTable<'_>,
     diagnostics: &Diagnostics,
 ) -> std::result::Result<Vec<QwenEntry>, UnitError> {
-    let prefilter = LinePrefilter::all(&[br#""usageMetadata""#]);
+    static PREFILTER: OnceLock<LinePrefilter> = OnceLock::new();
+    let prefilter = PREFILTER.get_or_init(|| LinePrefilter::all(&[br#""usageMetadata""#]));
+    let project = Arc::<str>::from("qwen");
+    let project_path =
+        Arc::<str>::from(paths::project_from_file(file).unwrap_or_else(|| "unknown".to_string()));
     let mut entries = Vec::new();
     jsonl::read_records::<QwenLine>(
         file,
-        Some(&prefilter),
+        Some(prefilter),
         diagnostics,
         is_qwen_usage,
-        |number, record, diagnostics| match parse_line(file, &record, tz, pricing) {
+        |number, record, diagnostics| match parse_line(
+            prices,
+            file,
+            (&project, &project_path),
+            record,
+            tz,
+            pricing,
+        ) {
             Ok(Some(entry)) => entries.push(entry),
             Ok(None) => {}
             Err(MissingTimestamp) => diagnostics.record(ccusage_core::Skip::record(
@@ -105,8 +118,10 @@ fn is_qwen_usage(value: &Value) -> bool {
 struct MissingTimestamp;
 
 fn parse_line(
+    prices: &mut ModelPriceCache,
     file: &Path,
-    record: &QwenLine,
+    (project, project_path): (&Arc<str>, &Arc<str>),
+    record: QwenLine,
     tz: &JiffTimeZone,
     pricing: PriceTable<'_>,
 ) -> std::result::Result<Option<QwenEntry>, MissingTimestamp> {
@@ -162,24 +177,28 @@ fn parse_line(
         return Ok(None);
     }
 
-    let timestamp_text = record.timestamp.as_ref().ok_or(MissingTimestamp)?;
-    let timestamp = parse_ts_timestamp(timestamp_text).ok_or(MissingTimestamp)?;
-    let project = paths::project_from_file(file).unwrap_or_else(|| "unknown".to_string());
-    let session_id = record.session_id.clone().unwrap_or_else(|| {
+    let timestamp_text = record.timestamp.ok_or(MissingTimestamp)?;
+    let timestamp = parse_ts_timestamp(&timestamp_text).ok_or(MissingTimestamp)?;
+    let session_id = record.session_id.unwrap_or_else(|| {
         let stem = file
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("unknown");
-        format!("{project}-{stem}")
+        format!("{project_path}-{stem}")
     });
     let model = record
         .model
-        .clone()
         .unwrap_or_else(|| DEFAULT_QWEN_MODEL.to_string());
-    let (cost, missing_pricing_model, estimated_pricing) =
-        price_qwen(&model, raw_usage, reasoning_tokens, timestamp, pricing);
+    let (cost, missing_pricing_model, estimated_pricing) = price_qwen(
+        prices,
+        &model,
+        raw_usage,
+        reasoning_tokens,
+        timestamp,
+        pricing,
+    );
     Ok(Some(QwenEntry {
-        source_timestamp: timestamp_text.clone(),
+        source_timestamp: timestamp_text,
         replay_counts,
         entry: LoadedEntry {
             usage: raw_usage,
@@ -188,9 +207,9 @@ fn parse_line(
             recorded_cost: None,
             timestamp,
             date: date_at(timestamp, tz),
-            project: Arc::from("qwen"),
+            project: Arc::clone(project),
             session_id: Arc::from(session_id),
-            project_path: Arc::from(project),
+            project_path: Arc::clone(project_path),
             cost,
             credits: None,
             model: Some(model),
@@ -205,35 +224,28 @@ fn parse_line(
 }
 
 fn price_qwen(
+    prices: &mut ModelPriceCache,
     model: &str,
     usage: TokenUsageRaw,
     reasoning_tokens: u64,
     timestamp: TimestampMs,
     pricing: PriceTable<'_>,
 ) -> (f64, Option<String>, bool) {
-    let candidates = qwen_model_candidates(model);
-    let candidates: Vec<_> = candidates
-        .iter()
-        .map(|name| (name.as_str(), MatchKind::Fuzzy))
-        .collect();
-    let priced = price_entry(
-        EntryPricing {
-            granularity: UsageGranularity::Request,
-            usage,
-            reasoning_tokens,
-            reported_model: Some(model),
-            candidates: &candidates,
-            stored_cost: None,
-            timestamp: Some(timestamp),
-        },
+    prices.price_request(
+        (model, None, None),
+        usage,
+        reasoning_tokens,
+        timestamp,
         pricing,
-    );
-    (
-        priced.cost,
-        priced
-            .missing_pricing
-            .then(|| ccusage_core::model_aliases::resolve_model_name(model).into_owned()),
-        priced.estimated,
+        &mut |map| {
+            let candidates = qwen_model_candidates(model);
+            let candidates: Vec<_> = candidates
+                .iter()
+                .map(|name| (name.as_str(), MatchKind::Fuzzy))
+                .collect();
+            map.resolve_handle(Some(model), &candidates)
+                .map(|(_, handle)| handle)
+        },
     )
 }
 
@@ -245,18 +257,32 @@ fn qwen_model_candidates(model: &str) -> Vec<String> {
     ]
 }
 
-pub(super) fn entry_id(entry: &QwenEntry) -> String {
-    let usage = entry.usage;
-    serde_json::json!([
+pub(super) struct ReplayKey<'a>(pub(super) &'a QwenEntry);
+
+impl PartialEq for ReplayKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        entry_id(self.0) == entry_id(other.0)
+    }
+}
+
+impl Eq for ReplayKey<'_> {}
+
+impl Hash for ReplayKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        entry_id(self.0).hash(state);
+    }
+}
+
+fn entry_id(entry: &QwenEntry) -> (&str, &str, &str, u64, u64, u64, u64) {
+    (
         entry.session_id.as_ref(),
         entry.source_timestamp.as_str(),
         entry.model.as_deref().unwrap_or_default(),
-        usage.input_tokens,
+        entry.usage.input_tokens,
         entry.replay_counts.0,
-        usage.cache_read_input_tokens,
-        entry.replay_counts.1
-    ])
-    .to_string()
+        entry.usage.cache_read_input_tokens,
+        entry.replay_counts.1,
+    )
 }
 
 #[cfg(test)]
@@ -270,6 +296,7 @@ mod tests {
         });
         let diagnostics = Diagnostics::new("qwen");
         let entries = read_chat_file(
+            &mut ModelPriceCache::default(),
             &fixture.path("chat.jsonl"),
             &JiffTimeZone::UTC,
             PriceTable::Display,
@@ -304,6 +331,7 @@ mod tests {
         );
 
         let (cost, _, _) = price_qwen(
+            &mut ModelPriceCache::default(),
             "free-model",
             TokenUsageRaw {
                 input_tokens: 100,
@@ -338,8 +366,10 @@ mod tests {
         }))
         .unwrap();
         let entry = parse_line(
+            &mut ModelPriceCache::default(),
             Path::new("/tmp/project/chat.jsonl"),
-            &record,
+            (&Arc::from("qwen"), &Arc::from("unknown")),
+            record,
             &jiff::tz::TimeZone::UTC,
             PriceTable::Calculate(&pricing),
         )
@@ -410,8 +440,10 @@ mod tests {
         }))
         .unwrap();
         parse_line(
+            &mut ModelPriceCache::default(),
             Path::new("/tmp/project/chat.jsonl"),
-            &record,
+            (&Arc::from("qwen"), &Arc::from("unknown")),
+            record,
             &jiff::tz::TimeZone::UTC,
             pricing,
         )
@@ -497,8 +529,10 @@ mod tests {
         }))
         .unwrap();
         let entry = parse_line(
+            &mut ModelPriceCache::default(),
             Path::new("/tmp/project/chat.jsonl"),
-            &record,
+            (&Arc::from("qwen"), &Arc::from("unknown")),
+            record,
             &jiff::tz::TimeZone::UTC,
             PriceTable::Calculate(&pricing),
         )
@@ -538,6 +572,19 @@ mod tests {
     }
 
     #[test]
+    fn replay_keys_match_across_allocations_but_keep_distinct_source_timestamps() {
+        let usage = serde_json::json!({"promptTokenCount": 40, "candidatesTokenCount": 7});
+        let first = parse_usage(usage.clone());
+        let copy = parse_usage(usage.clone());
+        let mut same_instant = parse_usage(usage);
+        same_instant.source_timestamp = first.source_timestamp.replace('Z', "+00:00");
+        let mut keys = ccusage_core::fast::FxHashSet::default();
+        assert!(keys.insert(ReplayKey(&first)));
+        assert!(!keys.insert(ReplayKey(&copy)));
+        assert!(keys.insert(ReplayKey(&same_instant)));
+    }
+
+    #[test]
     fn entry_id_is_unambiguous_for_colon_fields() {
         let entry = QwenEntry {
             replay_counts: (2, 4),
@@ -573,7 +620,15 @@ mod tests {
 
         assert_eq!(
             entry_id(&entry),
-            r#"["session:1","2026-01-02T00:00:00.000Z","model:1",1,2,3,4]"#
+            (
+                "session:1",
+                "2026-01-02T00:00:00.000Z",
+                "model:1",
+                1,
+                2,
+                3,
+                4
+            )
         );
     }
 }

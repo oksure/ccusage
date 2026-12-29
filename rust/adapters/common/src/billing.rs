@@ -1,6 +1,13 @@
 use ccusage_core::{
-    cost::{EntryPrice, EntryPricing, PriceTable, price_entry, price_entry_on_route},
-    pricing::{BillingRoute, direct_billing_vendor, host_billing_vendor, unlabeled_model},
+    TimestampMs, TokenUsageRaw,
+    cost::{
+        EntryPrice, EntryPricing, PriceTable, price_entry, price_entry_on_route,
+        price_resolved_usage,
+    },
+    pricing::{
+        BillingRoute, PricingHandle, PricingMap, direct_billing_vendor, host_billing_vendor,
+        unlabeled_model,
+    },
 };
 
 const UNKNOWN_PROVIDERS: &[&str] = &["", "unknown"];
@@ -136,6 +143,68 @@ pub fn group_entry(entry: &mut ccusage_core::LoadedEntry, provider: Option<&str>
     };
     if let Ok(key) = serde_json::to_string(&(provider, &entry.model, basis)) {
         entry.model = Some(key);
+    }
+}
+
+struct CachedHandle {
+    scope: Option<String>,
+    variant: Option<&'static str>,
+    model: String,
+    handle: Option<PricingHandle>,
+}
+
+/// Per-worker cache of resolved [`PricingHandle`] values.
+#[derive(Default)]
+pub struct ModelPriceCache {
+    entries: Vec<CachedHandle>,
+}
+
+impl ModelPriceCache {
+    #[cfg(any(test, feature = "testing"))]
+    pub fn cached_models(&self) -> Vec<&str> {
+        self.entries
+            .iter()
+            .map(|entry| entry.model.as_str())
+            .collect()
+    }
+
+    pub fn price_request(
+        &mut self,
+        key: (&str, Option<&str>, Option<&'static str>),
+        usage: TokenUsageRaw,
+        reasoning_tokens: u64,
+        timestamp: TimestampMs,
+        pricing: PriceTable<'_>,
+        resolve: &mut dyn FnMut(&PricingMap) -> Option<PricingHandle>,
+    ) -> (f64, Option<String>, bool) {
+        let Some(map) = pricing.map_for_entry(None) else {
+            return (0.0, None, false);
+        };
+        let (model, scope, variant) = key;
+        let handle = if let Some(entry) = self.entries.iter().find(|entry| {
+            entry.model == model && entry.variant == variant && entry.scope.as_deref() == scope
+        }) {
+            entry.handle
+        } else {
+            let handle = resolve(map);
+            self.entries.push(CachedHandle {
+                scope: scope.map(str::to_owned),
+                variant,
+                model: model.to_owned(),
+                handle,
+            });
+            handle
+        };
+        let usage = TokenUsageRaw {
+            output_tokens: usage.output_tokens.saturating_add(reasoning_tokens),
+            ..usage
+        };
+        let (cost, missing_model) = price_resolved_usage(model, usage, timestamp, handle.as_ref());
+        (
+            cost,
+            missing_model,
+            handle.is_some_and(|handle| handle.is_estimate()),
+        )
     }
 }
 
@@ -281,5 +350,68 @@ mod tests {
         for provider in [None, Some(""), Some("  "), Some("unknown")] {
             assert_eq!(billing_route(provider), None, "{provider:?}");
         }
+    }
+
+    #[test]
+    fn model_price_cache_separates_scope_and_variant_and_skips_display_lookups() {
+        ccusage_test_support::install_pricing_snapshots();
+        let mut pricing = PricingMap::default();
+        pricing.load_json(
+            r#"{
+                "m-a":{"input_cost_per_token":1.0,"output_cost_per_token":1.0},
+                "m-b":{"input_cost_per_token":2.0,"output_cost_per_token":2.0}
+            }"#,
+        );
+        let usage = TokenUsageRaw {
+            input_tokens: 10,
+            ..TokenUsageRaw::default()
+        };
+        let mut cache = ModelPriceCache::default();
+        let mut lookups = 0_usize;
+        for _ in 0..3 {
+            let (cost, _, _) = cache.price_request(
+                ("m", Some("s1"), Some("v1")),
+                usage,
+                0,
+                TimestampMs::UNIX_EPOCH,
+                PriceTable::Calculate(&pricing),
+                &mut |map| {
+                    lookups += 1;
+                    map.find_handle("m-a")
+                },
+            );
+            assert_eq!(cost, 10.0);
+        }
+        assert_eq!(lookups, 1);
+
+        let (cost, _, _) = cache.price_request(
+            ("m", Some("s1"), Some("v2")),
+            usage,
+            0,
+            TimestampMs::UNIX_EPOCH,
+            PriceTable::Calculate(&pricing),
+            &mut |map| {
+                lookups += 1;
+                map.find_handle("m-b")
+            },
+        );
+        assert_eq!(cost, 20.0);
+        assert_eq!(lookups, 2);
+
+        let (display_cost, missing, estimated) = cache.price_request(
+            ("m", None, None),
+            usage,
+            0,
+            TimestampMs::UNIX_EPOCH,
+            PriceTable::Display,
+            &mut |_| {
+                lookups += 1;
+                None
+            },
+        );
+        assert_eq!(
+            (display_cost, missing, estimated, lookups),
+            (0.0, None, false, 2)
+        );
     }
 }

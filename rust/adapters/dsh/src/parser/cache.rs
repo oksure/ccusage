@@ -1,11 +1,17 @@
 //! Opt-in, local memoization of clean DSH parses only. Never persist raw messages,
 //! request headers, session IDs, working directories, calculated costs or diagnostics.
-use super::{DshUsageEntry, Header, SessionFold, parse_session_file};
-use crate::{Diagnostics, TimestampMs, TokenUsageRaw, cli::environment::Environment};
+use super::{
+    DshDedupeMeta, DshSessionFile, Header, ParsedDshEntry, SessionFold, build_loaded_entry,
+    parse_session_file,
+};
+use crate::{Diagnostics, TokenUsageRaw, cli::environment::Environment};
 use ccusage_adapter_common::{
     UnitError,
+    billing::ModelPriceCache,
     jsonl::{self, ReadPolicy},
 };
+use ccusage_core::cost::PriceTable;
+use jiff::tz::TimeZone as JiffTimeZone;
 use ring::digest::{self, SHA256};
 use rustix::fs::{Mode, OFlags, open, openat, renameat, unlinkat};
 use serde::{Deserialize, Serialize};
@@ -15,7 +21,10 @@ use std::{
     ops::ControlFlow,
     os::unix::fs::{DirBuilderExt, MetadataExt},
     path::Path,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 const MIN_BYTES: u64 = 1024 * 1024;
@@ -59,7 +68,7 @@ fn same(a: &Metadata, b: &Metadata) -> bool {
 fn checksum(path: &Path, data: &[u8]) -> io::Result<digest::Digest> {
     let mut ctx = digest::Context::new(&SHA256);
     // Bump for changes outside this parser that affect the unpriced event representation.
-    ctx.update(b"dsh-v1");
+    ctx.update(b"dsh-v2");
     ctx.update(include_bytes!("../parser.rs"));
     ctx.update(&(data.len() as u64).to_le_bytes());
     ctx.update(data);
@@ -107,7 +116,14 @@ impl Snapshot {
         fs::metadata(path).is_ok_and(|m| same(&self.source, &m))
     }
 
-    fn restore(&self, path: &Path, diagnostics: &Diagnostics) -> Option<Vec<DshUsageEntry>> {
+    fn restore(
+        &self,
+        prices: &mut ModelPriceCache,
+        path: &Path,
+        tz: &JiffTimeZone,
+        pricing: PriceTable<'_>,
+        diagnostics: &Diagnostics,
+    ) -> Option<DshSessionFile> {
         let file = File::from(openat(&self.dir, &self.name, READ, Mode::empty()).ok()?);
         let meta = file.metadata().ok()?;
         if !meta.is_file() || !private(&meta) || meta.nlink() != 1 || meta.len() > MAX_CACHE {
@@ -148,41 +164,72 @@ impl Snapshot {
         if !local.is_empty() || !self.unchanged(path) {
             return None;
         }
-        Some(
-            rows.into_iter()
-                .map(|r| DshUsageEntry {
-                    timestamp: TimestampMs::from_millis(r.millis),
-                    session_id: session_id.clone(),
-                    cwd: cwd.clone(),
-                    seq: r.seq,
-                    provider: r.provider,
-                    model: r.model,
-                    usage: TokenUsageRaw {
-                        input_tokens: r.input,
-                        output_tokens: r.output,
-                        cache_read_input_tokens: r.read,
-                        cache_creation_input_tokens: r.write,
-                        ..Default::default()
-                    },
-                    report_remainder: r.extra,
-                })
-                .collect(),
-        )
+        let mut strict_seq = true;
+        let mut last_seq = None;
+        for row in &rows {
+            match row.seq {
+                Some(seq) if last_seq.is_none_or(|prev| seq > prev) => last_seq = Some(seq),
+                _ => {
+                    strict_seq = false;
+                    break;
+                }
+            }
+        }
+        let project = Arc::<str>::from("dsh");
+        let project_path = cwd.clone().unwrap_or_else(|| Arc::from("DeepSeek Harness"));
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut metas = Vec::with_capacity(rows.len());
+        for row in rows {
+            let parsed = ParsedDshEntry {
+                timestamp: crate::TimestampMs::from_millis(row.millis),
+                seq: row.seq,
+                provider: row.provider.map(Arc::from),
+                model: Arc::from(row.model),
+                usage: TokenUsageRaw {
+                    input_tokens: row.input,
+                    output_tokens: row.output,
+                    cache_read_input_tokens: row.read,
+                    cache_creation_input_tokens: row.write,
+                    ..Default::default()
+                },
+                report_remainder: row.extra,
+            };
+            entries.push(build_loaded_entry(
+                prices,
+                &parsed,
+                (&project, &session_id, &project_path),
+                tz,
+                pricing,
+            ));
+            metas.push(DshDedupeMeta {
+                seq: parsed.seq,
+                provider: parsed.provider,
+                cwd: cwd.clone(),
+            });
+        }
+        Some(DshSessionFile {
+            session_id: Some(session_id),
+            strict_seq,
+            entries,
+            meta: metas,
+        })
     }
 
-    fn save(&self, path: &Path, entries: &[DshUsageEntry]) -> io::Result<()> {
-        let rows: Vec<_> = entries
+    fn save(&self, path: &Path, file: &DshSessionFile) -> io::Result<()> {
+        let rows: Vec<_> = file
+            .entries
             .iter()
-            .map(|e| Row {
-                millis: e.timestamp.as_millis(),
-                seq: e.seq,
-                provider: e.provider.clone(),
-                model: e.model.clone(),
-                input: e.usage.input_tokens,
-                output: e.usage.output_tokens,
-                read: e.usage.cache_read_input_tokens,
-                write: e.usage.cache_creation_input_tokens,
-                extra: e.report_remainder,
+            .zip(&file.meta)
+            .map(|(entry, meta)| Row {
+                millis: entry.timestamp.as_millis(),
+                seq: meta.seq,
+                provider: meta.provider.as_deref().map(str::to_owned),
+                model: entry.model.clone().unwrap_or_default(),
+                input: entry.usage.input_tokens,
+                output: entry.usage.output_tokens,
+                read: entry.usage.cache_read_input_tokens,
+                write: entry.usage.cache_creation_input_tokens,
+                extra: entry.extra_total_tokens,
             })
             .collect();
         let data = serde_json::to_vec(&rows)?;
@@ -217,20 +264,23 @@ impl Snapshot {
 
     pub(super) fn read(
         self,
+        prices: &mut ModelPriceCache,
         path: &Path,
+        tz: &JiffTimeZone,
+        pricing: PriceTable<'_>,
         diagnostics: &Diagnostics,
-    ) -> Result<Vec<DshUsageEntry>, UnitError> {
-        if let Some(entries) = self.restore(path, diagnostics) {
-            return Ok(entries);
+    ) -> Result<DshSessionFile, UnitError> {
+        if let Some(file) = self.restore(prices, path, tz, pricing, diagnostics) {
+            return Ok(file);
         }
         let local = diagnostics.isolated();
-        let result = parse_session_file(path, &local);
+        let result = parse_session_file(prices, path, tz, pricing, &local);
         if local.is_empty()
-            && let Ok(entries) = &result
-            && !entries.is_empty()
+            && let Ok(file) = &result
+            && !file.entries.is_empty()
             && self.unchanged(path)
         {
-            let _ = self.save(path, entries);
+            let _ = self.save(path, file);
         }
         diagnostics.merge(&local);
         result

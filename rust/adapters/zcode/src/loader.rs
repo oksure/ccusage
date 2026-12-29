@@ -44,9 +44,12 @@ pub(crate) fn load_entries_for_context(cx: &LoadContext<'_>) -> Result<Vec<Loade
     let shared = cx.shared;
     let pricing = cx.pricing.table(cx.shared.mode);
     let tz = cx.window.timezone();
-    let db_paths = db_paths(shared)?;
+    let mut db_paths = db_paths(shared)?;
+    // NOTE(2026-12-28): The first database wins a usage row ID. Skip databases only when all of them are stale.
+    cx.stale_logs()
+        .retain_database_groups(&mut db_paths, |_| ());
     let loaded = load_entries_from_databases(&db_paths, tz, shared, pricing, cx.diagnostics);
-    let mut entries: Vec<_> = dedupe_first_wins(loaded, |(id, _)| id.clone())
+    let mut entries: Vec<_> = dedupe_first_wins(loaded, |(id, _)| id)
         .into_iter()
         .map(|(_, entry)| entry)
         .collect();
@@ -66,7 +69,7 @@ fn load_entries_from_databases(
         shared.single_thread,
         diagnostics,
         |connection, db_path| prepare_usage_query(connection, db_path, shared),
-        |statement, _, _| {
+        |statement, _, _, _| {
             row_to_entry(
                 read_usage_row(statement),
                 tz,
