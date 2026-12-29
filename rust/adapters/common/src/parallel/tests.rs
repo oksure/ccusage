@@ -9,13 +9,39 @@ fn excess_chunks_run_inline_without_losing_work() {
     let plan = super::plan_reads(false, 1, None).unwrap();
     let caller = std::thread::current().id();
     let done = std::sync::Mutex::new(Vec::new());
-    super::run_chunks(plan, vec![vec![0], vec![1], vec![2]], &|chunk| {
+    super::run_workers(plan, 3, &|worker| {
         let inline = std::thread::current().id() == caller;
-        done.lock().unwrap().push((chunk[0], inline));
+        done.lock().unwrap().push((worker, inline));
     });
     let mut done = done.into_inner().unwrap();
     done.sort_unstable();
     assert_eq!(done, [(0, false), (1, true), (2, true)]);
+}
+
+#[test]
+fn a_free_reader_can_drain_the_queue_while_the_first_is_busy() {
+    use std::{sync::mpsc, time::Duration};
+
+    let (send, receive) = mpsc::channel();
+    let receive = std::sync::Mutex::new(receive);
+    let items = [0, 1, 2, 3];
+    let rows = super::map_parallel_with(
+        &items,
+        super::plan_reads(false, 2, Some(items.len())),
+        Split::Shared,
+        |_: &mut (), &item| {
+            if item == 0 {
+                let receive = receive.lock().unwrap();
+                for expected in &items[1..] {
+                    assert_eq!(receive.recv_timeout(Duration::from_secs(10)), Ok(*expected));
+                }
+            } else {
+                send.send(item).unwrap();
+            }
+            item
+        },
+    );
+    assert_eq!(rows, items);
 }
 
 #[test]
@@ -259,15 +285,17 @@ fn handles_empty_input() {
 }
 
 #[test]
-fn count_split_keeps_item_order() {
+fn count_and_shared_splits_keep_item_order() {
     let items = Vec::from_fn(1000, |index| index);
 
     for single_thread in [true, false] {
-        assert_eq!(
-            map_parallel(&items, single_thread, Split::ByCount, |item| item * 2),
-            Vec::from_fn(1000, |index| index * 2),
-            "single_thread={single_thread}"
-        );
+        for (name, split) in [("by count", Split::ByCount), ("shared", Split::Shared)] {
+            assert_eq!(
+                map_parallel(&items, single_thread, split, |item| item * 2),
+                Vec::from_fn(1000, |index| index * 2),
+                "{name}, single_thread={single_thread}"
+            );
+        }
     }
 }
 
@@ -297,15 +325,46 @@ fn worker_count_is_one_for_a_single_thread_or_at_most_one_item() {
 #[test]
 #[should_panic(expected = "worker failed")]
 fn a_worker_panic_reaches_the_caller() {
-    let items = Vec::from_fn(64, |index| index);
-
-    map_parallel(&items, false, Split::ByCount, |item| {
-        assert_ne!(*item, 7, "worker failed");
-    });
+    panic_in_reader(Split::ByCount);
 }
 
 #[test]
-fn flatten_and_sort_entries_is_stable_across_parallel_and_serial() {
+#[should_panic(expected = "worker failed")]
+fn a_shared_reader_panic_reaches_the_caller() {
+    panic_in_reader(Split::Shared);
+}
+
+fn panic_in_reader(split: Split<usize>) {
+    let items = Vec::from_fn(64, |index| index);
+    super::map_parallel_with(
+        &items,
+        super::plan_reads(false, 2, Some(items.len())),
+        split,
+        |_: &mut (), &item| assert_ne!(item, 7, "worker failed"),
+    );
+}
+
+#[test]
+fn a_single_nonempty_batch_reuses_its_buffer_and_sorts_stably() {
+    let batch = vec![
+        crate::test_source::entry("s", "2026-01-02T00:00:00Z", 1),
+        crate::test_source::entry("s", "2026-01-01T00:00:00Z", 2),
+        crate::test_source::entry("s", "2026-01-01T00:00:00Z", 3),
+    ];
+    let buffer = batch.as_ptr();
+    let sorted = super::flatten_and_sort_entries(vec![vec![], batch, vec![]]);
+    assert_eq!(sorted.as_ptr(), buffer);
+    assert_eq!(
+        sorted
+            .iter()
+            .map(|entry| entry.usage.input_tokens)
+            .collect::<Vec<_>>(),
+        [2, 3, 1]
+    );
+}
+
+#[test]
+fn sorting_unsorted_batches_matches_a_stable_sort_of_all_entries() {
     use ccusage_core::TimestampMs;
 
     let mut batches = Vec::new();
@@ -321,25 +380,28 @@ fn flatten_and_sort_entries_is_stable_across_parallel_and_serial() {
         batches.push(batch);
     }
     let mut expected: Vec<_> = batches.iter().flatten().cloned().collect();
-    ccusage_core::LoadedEntry::sort_by_timestamp(&mut expected);
+    expected.sort_by_key(|entry| entry.timestamp);
     let expected_ids: Vec<_> = expected
         .iter()
         .map(|entry| (entry.timestamp, entry.usage.input_tokens))
         .collect();
 
-    for single_thread in [true, false] {
-        let sorted = super::flatten_and_sort_entries(batches.clone(), single_thread);
-        let actual_ids: Vec<_> = sorted
-            .iter()
-            .map(|entry| (entry.timestamp, entry.usage.input_tokens))
-            .collect();
-        assert_eq!(actual_ids, expected_ids, "single_thread={single_thread}");
-    }
-    assert!(super::flatten_and_sort_entries(Vec::new(), false).is_empty());
+    let sorted = super::flatten_and_sort_entries(batches);
+    let actual_ids: Vec<_> = sorted
+        .iter()
+        .map(|entry| (entry.timestamp, entry.usage.input_tokens))
+        .collect();
+    assert_eq!(actual_ids, expected_ids);
 }
 
 #[test]
-fn merge_sorted_entries_preserves_order_with_ties_and_a_short_middle_run() {
+fn no_nonempty_batches_produce_no_entries() {
+    assert!(super::flatten_and_sort_entries(Vec::new()).is_empty());
+    assert!(super::flatten_and_sort_entries(vec![vec![], vec![]]).is_empty());
+}
+
+#[test]
+fn tied_timestamps_preserve_file_order_across_empty_and_uneven_batches() {
     use ccusage_core::TimestampMs;
 
     let item = |ms: i64, id: u64| {
@@ -349,10 +411,11 @@ fn merge_sorted_entries_preserves_order_with_ties_and_a_short_middle_run() {
     };
     let runs = vec![
         vec![item(10, 1), item(20, 2), item(50, 3)],
+        vec![],
         vec![item(10, 4), item(20, 5)],
         vec![item(10, 6), item(30, 7), item(50, 8)],
     ];
-    let merged = super::merge_sorted_entries(runs);
+    let merged = super::flatten_and_sort_entries(runs);
     let actual: Vec<_> = merged
         .iter()
         .map(|entry| (entry.timestamp.as_millis(), entry.usage.input_tokens))

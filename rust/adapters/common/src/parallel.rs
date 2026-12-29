@@ -1,6 +1,9 @@
 use std::{
     path::Path,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
@@ -115,6 +118,7 @@ pub fn worker_count(single_thread: bool, items: usize) -> usize {
 pub enum Split<I> {
     BySize(fn(&I) -> &Path),
     ByCount,
+    Shared,
 }
 
 pub fn map_parallel<I, T, F>(items: &[I], single_thread: bool, split: Split<I>, map: F) -> Vec<T>
@@ -147,19 +151,36 @@ where
     };
     let workers = readers.count();
     let chunks = match split {
-        Split::BySize(path) => chunk_indexes_by_size(items, path, workers),
-        Split::ByCount => chunk_by_count(items.len(), workers),
+        Split::BySize(path) => Some(chunk_indexes_by_size(items, path, workers)),
+        Split::ByCount => Some(chunk_by_count(items.len(), workers)),
+        Split::Shared => None,
     };
-    if chunks.len() == 1 {
+    let count = chunks.as_ref().map_or(workers.min(items.len()), Vec::len);
+    if count == 1 {
         return serial();
     }
     let results = Mutex::new(Vec::with_capacity(items.len()));
-    run_chunks(readers, chunks, &|chunk| {
+    let next = AtomicUsize::new(0);
+    run_workers(readers, count, &|worker| {
         let mut state = S::default();
-        let done = chunk
-            .into_iter()
-            .map(|index| (index, map(&mut state, &items[index])))
-            .collect::<Vec<_>>();
+        let mut apply = |index: usize| (index, map(&mut state, &items[index]));
+        let done = if let Some(chunks) = &chunks {
+            chunks[worker]
+                .iter()
+                .copied()
+                .map(apply)
+                .collect::<Vec<_>>()
+        } else {
+            let mut done = Vec::with_capacity(items.len().div_ceil(count));
+            loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= items.len() {
+                    break;
+                }
+                done.push(apply(index));
+            }
+            done
+        };
         results
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -175,18 +196,14 @@ where
     results.into_iter().map(|(_, result)| result).collect()
 }
 
-fn run_chunks(
-    mut readers: ReadWorkers,
-    chunks: Vec<Vec<usize>>,
-    work: &(dyn Fn(Vec<usize>) + Sync),
-) {
+fn run_workers(mut readers: ReadWorkers, count: usize, work: &(dyn Fn(usize) + Sync)) {
     thread::scope(|scope| {
-        let mut workers = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
+        let mut workers = Vec::with_capacity(count);
+        for worker in 0..count {
             if let Some(slot) = readers.take_slot() {
-                workers.push(slot.spawn(scope, move || work(chunk)));
+                workers.push(slot.spawn(scope, move || work(worker)));
             } else {
-                work(chunk);
+                work(worker);
             }
         }
         for worker in workers {
@@ -197,103 +214,17 @@ fn run_chunks(
     });
 }
 
-fn merge_sorted_entries(chunks: Vec<Vec<LoadedEntry>>) -> Vec<LoadedEntry> {
-    let mut iters: Vec<_> = chunks
-        .into_iter()
-        .filter(|chunk| !chunk.is_empty())
-        .map(Vec::into_iter)
-        .collect();
-    if iters.len() <= 1 {
-        return iters.pop().map(Vec::from_iter).unwrap_or_default();
+/// Flattens per-file batches in timestamp order, preserving file and row order on ties.
+pub fn flatten_and_sort_entries(batches: Vec<Vec<LoadedEntry>>) -> Vec<LoadedEntry> {
+    let total = batches.iter().map(Vec::len).sum::<usize>();
+    let mut batches = batches.into_iter().filter(|batch| !batch.is_empty());
+    let mut entries = batches.next().unwrap_or_default();
+    entries.reserve_exact(total - entries.len());
+    for batch in batches {
+        entries.extend(batch);
     }
-    let mut out = Vec::with_capacity(iters.iter().map(ExactSizeIterator::len).sum());
-    let mut heads: Vec<i64> = iters
-        .iter()
-        .map(|iter| iter.as_slice()[0].timestamp.as_millis())
-        .collect();
-    while !iters.is_empty() {
-        let mut best_idx = 0;
-        let mut best_ts = heads[0];
-        for (idx, &ts) in heads.iter().enumerate().skip(1) {
-            if ts < best_ts {
-                best_ts = ts;
-                best_idx = idx;
-            }
-        }
-        if let Some(entry) = iters[best_idx].next() {
-            out.push(entry);
-        }
-        if let Some(next) = iters[best_idx].as_slice().first() {
-            heads[best_idx] = next.timestamp.as_millis();
-        } else {
-            iters.remove(best_idx);
-            heads.remove(best_idx);
-        }
-    }
-    out
-}
-
-fn sort_group(len: usize, group: Vec<Vec<LoadedEntry>>) -> Vec<LoadedEntry> {
-    let mut out = Vec::with_capacity(len);
-    for batch in group {
-        out.extend(batch);
-    }
-    if !out.is_sorted_by_key(|entry| entry.timestamp) {
-        LoadedEntry::sort_by_timestamp(&mut out);
-    }
-    out
-}
-
-/// Flattens per-file entry batches and stably sorts them by timestamp across up to eight workers.
-pub fn flatten_and_sort_entries(
-    batches: Vec<Vec<LoadedEntry>>,
-    single_thread: bool,
-) -> Vec<LoadedEntry> {
-    let total: usize = batches.iter().map(Vec::len).sum();
-    let Some(mut workers) = ReadWorkers::for_items(single_thread, || (total / 8192).min(8)) else {
-        return sort_group(total, batches);
-    };
-    let count = workers.count();
-    let target = total.div_ceil(count);
-    let mut groups = Vec::with_capacity(count);
-    let (mut cur, mut cur_len) = (Vec::new(), 0usize);
-    for batch in batches.into_iter().filter(|b| !b.is_empty()) {
-        if cur_len >= target && groups.len() + 1 < count {
-            groups.push((cur_len, std::mem::take(&mut cur)));
-            cur_len = 0;
-        }
-        cur_len += batch.len();
-        cur.push(batch);
-    }
-    if !cur.is_empty() {
-        groups.push((cur_len, cur));
-    }
-    if groups.is_empty() {
-        return Vec::new();
-    }
-    let first = groups.remove(0);
-    let runs = thread::scope(|scope| {
-        let handles: Vec<_> = groups
-            .into_iter()
-            .map(|(len, group)| {
-                workers
-                    .take_slot()
-                    .expect("worker slot")
-                    .spawn(scope, move || sort_group(len, group))
-            })
-            .collect();
-        let mut runs = Vec::with_capacity(handles.len() + 1);
-        runs.push(sort_group(first.0, first.1));
-        for handle in handles {
-            runs.push(
-                handle
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            );
-        }
-        runs
-    });
-    merge_sorted_entries(runs)
+    LoadedEntry::sort_by_timestamp(&mut entries);
+    entries
 }
 
 #[cfg(test)]
