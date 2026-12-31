@@ -275,6 +275,7 @@ fn visit_codex_session_file_inner(
                     &mut replay,
                     &mut emit,
                 );
+                reader.diagnostics.record_scanned_file(path, bytes);
                 finish_replay(path, reader.diagnostics, replay, missing, &mut emit);
                 return true;
             }
