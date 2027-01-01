@@ -11273,9 +11273,9 @@
 	},
 	"corvex-ai/deepseek-v4.1-flash-1017": {
 		"cost": {
-			"cache_read": 0.001425,
-			"input": 0.076,
-			"output": 0.285
+			"cache_read": 0.0095,
+			"input": 0.285,
+			"output": 1.14
 		},
 		"limit": {
 			"context": 1048576
@@ -12882,8 +12882,8 @@
 	"deepseek-ai/DeepSeek-V4.1-Flash-1214-spot": {
 		"cost": {
 			"cache_read": 0.0015,
-			"input": 0.075,
-			"output": 0.3
+			"input": 0.09,
+			"output": 0.36
 		},
 		"limit": {
 			"context": 1048576
@@ -13677,6 +13677,19 @@
 			"cache_write": 0.29,
 			"input": 0.29,
 			"output": 0.99
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
+	},
+	"deepseek-v4.1-flash-abliterated-fast": {
+		"cost": {
+			"cache_read": 0.06,
+			"cache_write": 0.6,
+			"input": 0.6,
+			"output": 1.99
 		},
 		"exactOnly": true,
 		"limit": {
@@ -15991,6 +16004,17 @@
 		},
 		"provider": "llmgateway-providers"
 	},
+	"fireworks/kimi-k3.2-flash": {
+		"cost": {
+			"cache_read": 0.006,
+			"input": 0.3,
+			"output": 1.2
+		},
+		"limit": {
+			"context": 1048571
+		},
+		"provider": "llmgateway-providers"
+	},
 	"fireworks/minimax-m3.1-flash": {
 		"cost": {
 			"cache_read": 0.015,
@@ -16923,6 +16947,17 @@
 		},
 		"provider": "requesty"
 	},
+	"gemini-4-helium": {
+		"cost": {
+			"cache_read": 0.049,
+			"input": 0.98,
+			"output": 4.9
+		},
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "apiko"
+	},
 	"gemini-4-hydrogen": {
 		"cost": {
 			"cache_read": 0.075,
@@ -17090,9 +17125,9 @@
 	},
 	"gemini-robotics-er-2-preview": {
 		"cost": {
-			"cache_read": 0.1,
-			"input": 1,
-			"output": 5
+			"cache_read": 0.2,
+			"input": 2,
+			"output": 10
 		},
 		"limit": {
 			"context": 131072
@@ -17137,10 +17172,10 @@
 	},
 	"gemini/gemini-3.8-flash": {
 		"cost": {
-			"cache_read": 0.075,
-			"cache_write": 0.75,
-			"input": 0.75,
-			"output": 3.75
+			"cache_read": 0.15,
+			"cache_write": 1.5,
+			"input": 1.5,
+			"output": 7.5
 		},
 		"limit": {
 			"context": 1048576
@@ -18443,6 +18478,19 @@
 		},
 		"provider": "zai"
 	},
+	"glm-5.4-abliterated-value": {
+		"cost": {
+			"cache_read": 0.074,
+			"cache_write": 0.4,
+			"input": 0.4,
+			"output": 1.26
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
+	},
 	"glm-5.4-economy": {
 		"cost": {
 			"cache_read": 0.24,
@@ -18454,6 +18502,19 @@
 			"context": 1000000
 		},
 		"provider": "hyper"
+	},
+	"glm-5.4-value": {
+		"cost": {
+			"cache_read": 0.052,
+			"cache_write": 0.28,
+			"input": 0.28,
+			"output": 0.88
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
 	},
 	"glm-5.4@eu": {
 		"cost": {
@@ -18816,6 +18877,18 @@
 			"cache_write": 5,
 			"input": 4,
 			"output": 20
+		},
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "amazon-bedrock"
+	},
+	"global.moonshotai.kimi-k3.2-flash": {
+		"cost": {
+			"cache_read": 0.0072,
+			"cache_write": 0.54,
+			"input": 0.36,
+			"output": 1.44
 		},
 		"limit": {
 			"context": 1048576
@@ -19364,10 +19437,10 @@
 	},
 	"google-vertex/gemini-3.6-flash": {
 		"cost": {
-			"cache_read": 0.075,
-			"cache_write": 0.083335,
-			"input": 0.75,
-			"output": 3.75
+			"cache_read": 0.15,
+			"cache_write": 0.16667,
+			"input": 1.5,
+			"output": 7.5
 		},
 		"limit": {
 			"context": 1048576
@@ -19814,10 +19887,10 @@
 	},
 	"google/gemini-3.8-flash": {
 		"cost": {
-			"cache_read": 0.075,
+			"cache_read": 0.15,
 			"cache_write": 0.041667,
-			"input": 0.75,
-			"output": 3.75
+			"input": 1.5,
+			"output": 7.5
 		},
 		"limit": {
 			"context": 1000000
@@ -20139,9 +20212,9 @@
 	},
 	"google/gemma-4-26b-a4b-it:thinking": {
 		"cost": {
-			"cache_read": 0.022,
-			"input": 0.043,
-			"output": 0.156
+			"cache_read": 0.025,
+			"input": 0.049,
+			"output": 0.177
 		},
 		"limit": {
 			"context": 262144
@@ -24486,7 +24559,7 @@
 	},
 	"jev-1.16.0": {
 		"cost": {
-			"input": 0.021,
+			"input": 0.042,
 			"output": 0
 		},
 		"limit": {
@@ -25232,6 +25305,16 @@
 			"context": 131072
 		},
 		"provider": "ovhcloud"
+	},
+	"langchain/raven-1": {
+		"cost": {
+			"input": 0.001875,
+			"output": 0
+		},
+		"limit": {
+			"context": 5000000
+		},
+		"provider": "openrouter"
 	},
 	"levanto/sage2": {
 		"cost": {
@@ -26033,14 +26116,14 @@
 	},
 	"meta-llama/llama-3.1-8b-instruct": {
 		"cost": {
-			"cache_read": 0.02448,
-			"input": 0.04896,
-			"output": 0.0765
+			"cache_read": 0.025,
+			"input": 0.05,
+			"output": 0.08
 		},
 		"limit": {
-			"context": 8192
+			"context": 131072
 		},
-		"provider": "kitani"
+		"provider": "kilo"
 	},
 	"meta-llama/llama-3.2-3b": {
 		"cost": {
@@ -27675,18 +27758,6 @@
 		},
 		"provider": "amazon-bedrock"
 	},
-	"mistral/codestral": {
-		"cost": {
-			"cache_read": 0.03,
-			"input": 0.3,
-			"output": 0.9
-		},
-		"exactOnly": true,
-		"limit": {
-			"context": 128000
-		},
-		"provider": "vercel"
-	},
 	"mistral/codestral-2508": {
 		"cost": {
 			"input": 0.3,
@@ -28098,9 +28169,9 @@
 	},
 	"mistralai/NemoChonk-Flash-422B-A24B-Preview": {
 		"cost": {
-			"cache_read": 0.0125,
-			"input": 0.105,
-			"output": 0.3
+			"cache_read": 0.025,
+			"input": 0.21,
+			"output": 0.6
 		},
 		"limit": {
 			"context": 1048576
@@ -28109,9 +28180,9 @@
 	},
 	"mistralai/NemoChonk-Nano-95B-A7B-Preview": {
 		"cost": {
-			"cache_read": 0.00625,
-			"input": 0.0525,
-			"output": 0.15
+			"cache_read": 0.0125,
+			"input": 0.105,
+			"output": 0.3
 		},
 		"limit": {
 			"context": 1048576
@@ -34892,8 +34963,8 @@
 	},
 	"phonellm-mini-alpha-2": {
 		"cost": {
-			"input": 0.0011,
-			"output": 0.0011
+			"input": 0.06,
+			"output": 0.24
 		},
 		"limit": {
 			"context": 262140
@@ -38013,6 +38084,58 @@
 			"context": 1000000
 		},
 		"provider": "alibaba"
+	},
+	"qwen4-35b-a3b-abliterated": {
+		"cost": {
+			"cache_read": 0.005,
+			"cache_write": 0.04,
+			"input": 0.04,
+			"output": 0.15
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
+	},
+	"qwen4-35b-a3b-abliterated-fast": {
+		"cost": {
+			"cache_read": 0.00875,
+			"cache_write": 0.07,
+			"input": 0.07,
+			"output": 0.2625
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
+	},
+	"qwen4-35b-a3b-abliterated-value": {
+		"cost": {
+			"cache_read": 0.00375,
+			"cache_write": 0.03,
+			"input": 0.03,
+			"output": 0.1125
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
+	},
+	"qwen4-35b-a3b-fast": {
+		"cost": {
+			"cache_read": 0.005,
+			"cache_write": 0.105,
+			"input": 0.105,
+			"output": 0.63
+		},
+		"exactOnly": true,
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "coralbricks"
 	},
 	"qwen4-35b-a3b-uncensored": {
 		"cost": {
@@ -41169,7 +41292,7 @@
 	},
 	"typesafe-ai/jev-1.16.0": {
 		"cost": {
-			"input": 0.021,
+			"input": 0.042,
 			"output": 0
 		},
 		"limit": {
@@ -41222,7 +41345,7 @@
 	},
 	"typesafe/jev-1.16": {
 		"cost": {
-			"input": 0.021,
+			"input": 0.042,
 			"output": 0
 		},
 		"limit": {
@@ -41907,6 +42030,18 @@
 			"cache_write": 5.5,
 			"input": 4.4,
 			"output": 22
+		},
+		"limit": {
+			"context": 1048576
+		},
+		"provider": "amazon-bedrock"
+	},
+	"us.moonshotai.kimi-k3.2-flash": {
+		"cost": {
+			"cache_read": 0.00792,
+			"cache_write": 0.594,
+			"input": 0.396,
+			"output": 1.584
 		},
 		"limit": {
 			"context": 1048576
@@ -46264,10 +46399,10 @@
 			"output": 6,
 			"tiers": [
 				{
-					"cache_read": 0.99999,
+					"cache_read": 1,
 					"cache_write": 4.00002,
-					"input": 4.00002,
-					"output": 12.00002,
+					"input": 4,
+					"output": 12,
 					"tier": {
 						"size": 200000,
 						"type": "context"
@@ -46500,7 +46635,7 @@
 	},
 	"~typesafe/jev-latest": {
 		"cost": {
-			"input": 0.021,
+			"input": 0.042,
 			"output": 0
 		},
 		"exactOnly": true,
